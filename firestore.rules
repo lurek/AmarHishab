@@ -18,6 +18,7 @@ rules_version = '2';
 //   - email: string (optional, <= 254 chars, valid email if non-empty)
 //   - categories: list (optional, <= 100 items)
 //   - accounts: list (optional, <= 50 items)
+//   - openingBalances: map (optional, <= 50 keys, account name -> numeric opening balance offset)
 //   - budgetLimit: number (>= 0) or legacy numeric string (optional, <= 30 chars)
 //   - categoryBudgets: map (optional, <= 100 keys)
 //   - paymentNumber: string (optional, <= 50 chars)
@@ -34,6 +35,8 @@ rules_version = '2';
 //   - totalLend: number (optional)
 //   - totalBorrow: number (optional)
 //   - accountBalances: map (optional, <= 50 keys)
+//   - openingBalances: map (optional, <= 50 keys, account name -> numeric opening balance offset)
+//   - unassignedBalance: number (optional)
 //   - lastUpdated: timestamp or ISO string (optional)
 //
 // Subcollection: users/{userId}/expenses
@@ -96,8 +99,8 @@ rules_version = '2';
 // Document ID: {historyId}
 // Access: Owner read/write
 // Fields:
-//   - amount: number (required; > 0 for GIVEN/GOT, any finite number for INITIAL)
-//   - type: string (required, in ['GIVEN', 'GOT', 'INITIAL'])
+//   - amount: number (required; > 0 for GIVEN/GOT, any finite number for INITIAL/ADJUSTMENT)
+//   - type: string (required, in ['GIVEN', 'GOT', 'INITIAL', 'ADJUSTMENT'])
 //   - date: string (optional, <= 40 chars)
 //   - note: string or null (optional, <= 500 chars)
 //   - createdAt: timestamp-like (optional, immutable once set)
@@ -212,14 +215,15 @@ service cloud.firestore {
 
     function isValidUserProfile(data) {
       return hasOnlyAllowedFields([
-               'name', 'email', 'categories', 'accounts', 'budgetLimit',
-               'categoryBudgets', 'paymentNumber', 'smsApiUrl',
+               'name', 'email', 'categories', 'accounts', 'openingBalances',
+               'budgetLimit', 'categoryBudgets', 'paymentNumber', 'smsApiUrl',
                'customSmsApiUrl', 'createdAt'
              ]) &&
              isValidOptionalString(data, 'name', 0, 100) &&
              (!('email' in data) || data.email == '' || isValidEmail(data.email)) &&
              (!('categories' in data) || isValidList(data.categories, 100)) &&
              (!('accounts' in data) || isValidList(data.accounts, 50)) &&
+             (!('openingBalances' in data) || isValidMapSize(data.openingBalances, 50)) &&
              (!('budgetLimit' in data) ||
                (data.budgetLimit is number && data.budgetLimit >= 0 && data.budgetLimit <= 1000000000000) ||
                (data.budgetLimit is string && data.budgetLimit.size() <= 30)) &&
@@ -230,16 +234,19 @@ service cloud.firestore {
              (!('createdAt' in data) || isTimestampLike(data.createdAt));
     }
 
-    function isValidSystemStats(data) {
+    function isValidUserSystemDoc(data) {
       return hasOnlyAllowedFields([
                'totalIncome', 'totalExpense', 'totalLend', 'totalBorrow',
-               'accountBalances', 'lastUpdated'
+               'accountBalances', 'openingBalances', 'unassignedBalance',
+               'lastUpdated'
              ]) &&
              (!('totalIncome' in data) || isSaneNumber(data.totalIncome)) &&
              (!('totalExpense' in data) || isSaneNumber(data.totalExpense)) &&
              (!('totalLend' in data) || isSaneNumber(data.totalLend)) &&
              (!('totalBorrow' in data) || isSaneNumber(data.totalBorrow)) &&
              (!('accountBalances' in data) || isValidMapSize(data.accountBalances, 50)) &&
+             (!('openingBalances' in data) || isValidMapSize(data.openingBalances, 50)) &&
+             (!('unassignedBalance' in data) || isSaneNumber(data.unassignedBalance)) &&
              (!('lastUpdated' in data) || isTimestampLike(data.lastUpdated));
     }
 
@@ -322,9 +329,9 @@ service cloud.firestore {
     function isValidLedgerHistory(data) {
       return hasRequiredFields(['amount', 'type']) &&
              hasOnlyAllowedFields(['amount', 'type', 'date', 'note', 'createdAt']) &&
-             data.type in ['GIVEN', 'GOT', 'INITIAL'] &&
+             data.type in ['GIVEN', 'GOT', 'INITIAL', 'ADJUSTMENT'] &&
              (
-               (data.type == 'INITIAL' && isSaneNumber(data.amount)) ||
+               (data.type in ['INITIAL', 'ADJUSTMENT'] && isSaneNumber(data.amount)) ||
                isPositiveSaneNumber(data.amount)
              ) &&
              isValidOptionalString(data, 'date', 0, 40) &&
@@ -365,7 +372,7 @@ service cloud.firestore {
       // User System Documents (e.g., stats)
       match /system/{docId} {
         allow read: if isOwner(userId);
-        allow create, update: if isOwner(userId) && isValidSystemStats(request.resource.data);
+        allow create, update: if isOwner(userId) && isValidUserSystemDoc(request.resource.data);
         allow delete: if isOwner(userId);
       }
 

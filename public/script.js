@@ -162,6 +162,10 @@ document.addEventListener('DOMContentLoaded', () => {
     let cashflowChartInstance = null;
     let userAccountsList = ['নগদ', 'বিকাশ', 'ব্যাংক'];
     let accountBalancesMap = {};
+    let openingBalancesMap = {};
+    let unassignedBalanceValue = 0;
+    let currentTotalLend = 0;
+    let currentTotalBorrow = 0;
     let pendingReceiptData = null;
     let currentType = 'expense'; // expense, income, transfer, debt, recurring
     let currentSuggestionNames = [];
@@ -215,9 +219,22 @@ document.addEventListener('DOMContentLoaded', () => {
         return num < 0 ? `-৳${formatted}` : `৳${formatted}`;
     };
 
+    const computeReconciledCurrentBalance = () => {
+        let sum = unassignedBalanceValue || 0;
+        Object.values(accountBalancesMap || {}).forEach(val => {
+            sum = safeMath.add(sum, parseFloat(val) || 0);
+        });
+        return sum;
+    };
+
     const updateBalanceDisplay = () => {
         if (currentBalanceEl) {
             currentBalanceEl.innerText = formatCurrencyDisplay(currentBalanceValue);
+        }
+        const netWorthEl = document.getElementById('net-worth-balance');
+        if (netWorthEl) {
+            const netWorth = safeMath.sub(safeMath.add(currentBalanceValue, currentTotalLend), currentTotalBorrow);
+            netWorthEl.innerText = formatCurrencyDisplay(netWorth);
         }
         renderWalletCards(userAccountsList, accountBalancesMap);
     };
@@ -253,15 +270,60 @@ document.addEventListener('DOMContentLoaded', () => {
             const card = document.createElement('article');
             card.className = 'wallet-card';
             card.setAttribute('data-brand', brand);
+            card.setAttribute('role', 'button');
+            card.setAttribute('tabindex', '0');
+            card.title = `${acc} ব্যালেন্স ম্যানুয়ালি মিলান`;
             card.innerHTML = `
                 <header class="wallet-card-header">
                     <span class="wallet-icon-badge" aria-hidden="true"><i class="fas ${icon}"></i></span>
                     <span class="wallet-card-name">${escapeHtml(acc)}</span>
                 </header>
                 <div class="wallet-card-amount ${bal < 0 ? 'negative' : ''}">${formatCurrencyDisplay(bal)}</div>
+                <span class="wallet-card-edit-hint"><i class="fas fa-pen"></i> ব্যালেন্স মিলান</span>
             `;
+            card.addEventListener('click', () => openWalletAdjustModal(acc));
+            card.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openWalletAdjustModal(acc);
+                }
+            });
             container.appendChild(card);
         });
+
+        if (unassignedBalanceValue && Math.abs(unassignedBalanceValue) >= 0.01) {
+            const card = document.createElement('article');
+            card.className = 'wallet-card';
+            card.setAttribute('data-brand', 'default');
+            card.innerHTML = `
+                <header class="wallet-card-header">
+                    <span class="wallet-icon-badge" aria-hidden="true"><i class="fas fa-layer-group"></i></span>
+                    <span class="wallet-card-name">অন্যান্য (পুরাতন)</span>
+                </header>
+                <div class="wallet-card-amount ${unassignedBalanceValue < 0 ? 'negative' : ''}">${formatCurrencyDisplay(unassignedBalanceValue)}</div>
+                <span class="wallet-card-edit-hint">একাউন্টবিহীন লেনদেন</span>
+            `;
+            container.appendChild(card);
+        }
+    };
+
+    const openWalletAdjustModal = (accName) => {
+        const modal = document.getElementById('wallet-adjust-modal');
+        if (!modal) return;
+        const currentBal = parseFloat(accountBalancesMap[accName] || 0) || 0;
+        const openingBal = parseFloat(openingBalancesMap[accName] || 0) || 0;
+
+        document.getElementById('wallet-adjust-account').value = accName;
+        document.getElementById('wallet-adjust-title').innerText = `${accName} — ব্যালেন্স মিলান`;
+        document.getElementById('wallet-adjust-current').innerText = `৳${currentBal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        document.getElementById('wallet-adjust-opening').innerText = `৳${openingBal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+        const targetInput = document.getElementById('wallet-adjust-target');
+        const diffPreview = document.getElementById('wallet-adjust-diff-preview');
+        if (targetInput) targetInput.value = currentBal;
+        if (diffPreview) diffPreview.textContent = '';
+
+        modal.classList.add('open');
     };
 
     const applyTransactionToAccountBalances = async (txnData, isRevert = false) => {
@@ -289,19 +351,31 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         const keys = Object.keys(deltas).filter(k => deltas[k] !== 0);
-        if (keys.length === 0) return;
+        let unassignedDelta = 0;
+        if (!txnData.account && (txnData.type === 'income' || txnData.type === 'expense')) {
+            unassignedDelta = txnData.type === 'income' ? (sign * amt) : (-sign * amt);
+        }
+        if (keys.length === 0 && unassignedDelta === 0) return;
 
         const increment = firebase.firestore.FieldValue.increment;
-        const accountBalancesUpdate = {};
-        keys.forEach(acc => {
-            accountBalancesUpdate[acc] = increment(deltas[acc]);
-            accountBalancesMap[acc] = safeMath.add(accountBalancesMap[acc] || 0, deltas[acc]);
-        });
+        const statsUpdate = {};
+        if (keys.length > 0) {
+            statsUpdate.accountBalances = {};
+            keys.forEach(acc => {
+                statsUpdate.accountBalances[acc] = increment(deltas[acc]);
+                accountBalancesMap[acc] = safeMath.add(accountBalancesMap[acc] || 0, deltas[acc]);
+            });
+        }
+        if (unassignedDelta !== 0) {
+            statsUpdate.unassignedBalance = increment(unassignedDelta);
+            unassignedBalanceValue = safeMath.add(unassignedBalanceValue, unassignedDelta);
+        }
 
         try {
             const statsRef = db.collection('users').doc(currentUser.uid).collection('system').doc('stats');
-            await statsRef.set({ accountBalances: accountBalancesUpdate }, { merge: true });
-            renderWalletCards(userAccountsList, accountBalancesMap);
+            await statsRef.set(statsUpdate, { merge: true });
+            currentBalanceValue = computeReconciledCurrentBalance();
+            updateBalanceDisplay();
         } catch (e) {
             console.error("Account Balance Update Warning:", e);
         }
@@ -329,10 +403,19 @@ document.addEventListener('DOMContentLoaded', () => {
             if (data.monthExpense !== undefined) safeSetText('current-month-expense', data.monthExpense);
             if (data.totalIncome !== undefined) safeSetText('total-income', data.totalIncome);
             if (data.totalExpense !== undefined) safeSetText('total-expense', data.totalExpense);
-            if (data.totalLend !== undefined) safeSetText('total-owed', data.totalLend);
-            if (data.totalBorrow !== undefined) safeSetText('total-i-owe', data.totalBorrow);
+            if (data.totalLend !== undefined) {
+                currentTotalLend = parseFloat(data.totalLend) || 0;
+                safeSetText('total-owed', data.totalLend);
+            }
+            if (data.totalBorrow !== undefined) {
+                currentTotalBorrow = parseFloat(data.totalBorrow) || 0;
+                safeSetText('total-i-owe', data.totalBorrow);
+            }
             if (data.accountBalances && typeof data.accountBalances === 'object') {
                 accountBalancesMap = data.accountBalances;
+            }
+            if (data.unassignedBalance !== undefined) {
+                unassignedBalanceValue = parseFloat(data.unassignedBalance) || 0;
             }
             if (data.currentBalanceValue !== undefined) {
                 currentBalanceValue = data.currentBalanceValue;
@@ -739,6 +822,90 @@ document.addEventListener('DOMContentLoaded', () => {
         const manageWalletsBtn = document.getElementById('manage-wallets-btn');
         if (manageWalletsBtn) {
             manageWalletsBtn.addEventListener('click', () => accountModal.classList.add('open'));
+        }
+        const recalcWalletsBtn = document.getElementById('recalc-wallets-btn');
+        if (recalcWalletsBtn) {
+            recalcWalletsBtn.addEventListener('click', () => recalculateStats());
+        }
+
+        // Manual Wallet Balance Adjustment Modal listeners
+        const walletAdjustTarget = document.getElementById('wallet-adjust-target');
+        const walletAdjustDiffPreview = document.getElementById('wallet-adjust-diff-preview');
+        if (walletAdjustTarget && walletAdjustDiffPreview) {
+            walletAdjustTarget.addEventListener('input', () => {
+                const acc = document.getElementById('wallet-adjust-account').value;
+                const currentBal = parseFloat(accountBalancesMap[acc] || 0) || 0;
+                const target = parseFloat(walletAdjustTarget.value);
+                if (!Number.isFinite(target)) {
+                    walletAdjustDiffPreview.textContent = '';
+                    return;
+                }
+                const diff = safeMath.sub(target, currentBal);
+                if (diff === 0) {
+                    walletAdjustDiffPreview.textContent = 'কোনো পরিবর্তন নেই (ব্যালেন্স মিলে গেছে)';
+                } else {
+                    const sign = diff > 0 ? '+' : '-';
+                    walletAdjustDiffPreview.textContent = `অ্যাডজাস্টমেন্ট: ${sign}৳${Math.abs(diff).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (ওপেনিং ব্যালেন্স আপডেট হবে)`;
+                }
+            });
+        }
+
+        const saveWalletAdjustBtn = document.getElementById('save-wallet-adjust-btn');
+        if (saveWalletAdjustBtn) {
+            saveWalletAdjustBtn.addEventListener('click', async () => {
+                if (!currentUser) return;
+                const acc = document.getElementById('wallet-adjust-account').value;
+                const target = parseFloat(document.getElementById('wallet-adjust-target').value);
+                if (!acc || !Number.isFinite(target)) {
+                    return showToast('সঠিক ব্যালেন্স সংখ্যা দিন', 'error');
+                }
+                saveWalletAdjustBtn.disabled = true;
+                try {
+                    const currentBal = parseFloat(accountBalancesMap[acc] || 0) || 0;
+                    const oldOpening = parseFloat(openingBalancesMap[acc] || 0) || 0;
+                    const diff = safeMath.sub(target, currentBal);
+                    const newOpening = safeMath.add(oldOpening, diff);
+
+                    const userRef = db.collection('users').doc(currentUser.uid);
+                    await userRef.set({ openingBalances: { [acc]: newOpening } }, { merge: true });
+                    await userRef.collection('system').doc('stats').set({
+                        accountBalances: { [acc]: target },
+                        lastUpdated: new Date().toISOString()
+                    }, { merge: true });
+
+                    openingBalancesMap[acc] = newOpening;
+                    accountBalancesMap[acc] = target;
+                    currentBalanceValue = computeReconciledCurrentBalance();
+                    updateBalanceDisplay();
+
+                    document.getElementById('wallet-adjust-modal').classList.remove('open');
+                    showToast(`${acc} ব্যালেন্স ৳${target.toLocaleString('en-IN')} এ আপডেট হয়েছে!`, 'success');
+                    loadDashboard();
+                } catch (e) {
+                    console.error(e);
+                    showToast('ব্যালেন্স আপডেট করতে সমস্যা হয়েছে', 'error');
+                } finally {
+                    saveWalletAdjustBtn.disabled = false;
+                }
+            });
+        }
+
+        const resetWalletOpeningBtn = document.getElementById('reset-wallet-opening-btn');
+        if (resetWalletOpeningBtn) {
+            resetWalletOpeningBtn.addEventListener('click', async () => {
+                if (!currentUser) return;
+                const acc = document.getElementById('wallet-adjust-account').value;
+                if (!acc || !confirm(`${acc} এর ওপেনিং ব্যালেন্স ০ করতে চান?`)) return;
+                try {
+                    await db.collection('users').doc(currentUser.uid).set({ openingBalances: { [acc]: 0 } }, { merge: true });
+                    openingBalancesMap[acc] = 0;
+                    document.getElementById('wallet-adjust-modal').classList.remove('open');
+                    await recalculateStats();
+                } catch (e) {
+                    console.error(e);
+                    showToast('রিসেট করতে সমস্যা হয়েছে', 'error');
+                }
+            });
         }
         document.getElementById('menu-export').addEventListener('click', () => exportModal.classList.add('open'));
         document.getElementById('menu-settings').addEventListener('click', () => settingsModal.classList.add('open'));
@@ -1676,11 +1843,23 @@ document.addEventListener('DOMContentLoaded', () => {
 
         showToast("Recalculating Stats...", "info");
 
+        const userDocSnap = await userRef.get();
+        const userOpening = (userDocSnap.exists && userDocSnap.data().openingBalances) ? userDocSnap.data().openingBalances : {};
+        openingBalancesMap = { ...userOpening };
+
         const snapshot = await userRef.collection('expenses').get();
-        let income = 0, expense = 0;
+        let income = 0, expense = 0, unassigned = 0;
         const accBals = {};
+        Object.entries(openingBalancesMap).forEach(([acc, val]) => {
+            const num = parseFloat(val) || 0;
+            if (acc && Number.isFinite(num)) accBals[acc] = num;
+        });
+
         const addAccBal = (acc, val) => {
-            if (!acc) return;
+            if (!acc || acc === 'একাউন্ট') {
+                unassigned = safeMath.add(unassigned, val);
+                return;
+            }
             accBals[acc] = safeMath.add(accBals[acc] || 0, val);
         };
 
@@ -1712,12 +1891,14 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         accountBalancesMap = accBals;
+        unassignedBalanceValue = unassigned;
         await statsRef.set({
             totalIncome: income,
             totalExpense: expense,
             totalLend: lend,
             totalBorrow: borrow,
             accountBalances: accBals,
+            unassignedBalance: unassigned,
             lastUpdated: new Date().toISOString()
         });
 
@@ -1760,13 +1941,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
             let totalIncome = 0, totalExpense = 0;
 
-            if (statsSnap.exists && statsSnap.data().accountBalances !== undefined) {
+            if (statsSnap.exists && statsSnap.data().accountBalances !== undefined && statsSnap.data().unassignedBalance !== undefined) {
                 const s = statsSnap.data();
                 totalIncome = s.totalIncome || 0;
                 totalExpense = s.totalExpense || 0;
                 accountBalancesMap = s.accountBalances || {};
+                unassignedBalanceValue = parseFloat(s.unassignedBalance) || 0;
             } else {
-                console.log("No stats or accountBalances found. Triggering calculation...");
+                console.log("No reconciled stats found. Triggering calculation...");
                 await recalculateStats();
                 isDashboardLoading = false;
                 return;
@@ -1803,7 +1985,9 @@ document.addEventListener('DOMContentLoaded', () => {
             safeSetText('total-owed', totalLend);
             safeSetText('total-i-owe', totalBorrow);
 
-            currentBalanceValue = safeMath.sub(totalIncome, totalExpense);
+            currentTotalLend = totalLend;
+            currentTotalBorrow = totalBorrow;
+            currentBalanceValue = computeReconciledCurrentBalance();
             updateBalanceDisplay();
 
             // Cache stats locally so balances are always immediately available
@@ -1816,7 +2000,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     totalLend,
                     totalBorrow,
                     currentBalanceValue,
-                    accountBalances: accountBalancesMap
+                    accountBalances: accountBalancesMap,
+                    unassignedBalance: unassignedBalanceValue
                 }));
             } catch (e) {
                 console.warn("Could not cache dashboard stats:", e);
@@ -3371,6 +3556,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     typeClass = 'initial';
                     typeText = 'হিসাব শুরু';
                     sign = '';
+                } else if (d.type === 'ADJUSTMENT') {
+                    typeClass = 'initial';
+                    typeText = 'হিসাব সমন্বয় (Reconcile)';
+                    sign = (parseFloat(d.amount) || 0) >= 0 ? '+' : '';
                 }
 
                 let cleanDate = d.date || '';
@@ -3412,6 +3601,66 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (btnGive) btnGive.addEventListener('click', () => window.handleDebtTransaction('GIVEN'));
     if (btnGet) btnGet.addEventListener('click', () => window.handleDebtTransaction('GOT'));
+
+    // 1-Click Full Settle Debt
+    const btnSettleDebt = document.getElementById('btn-settle-debt');
+    if (btnSettleDebt) {
+        btnSettleDebt.addEventListener('click', () => {
+            if (!currentActiveDebtContact) return;
+            const bal = parseFloat(currentActiveDebtContact.netBalance) || 0;
+            if (bal === 0) return showToast('এই হিসাব ইতিমধ্যেই পরিশোধিত (Settled)!', 'info');
+            const absBal = Math.abs(bal);
+            const settleType = bal > 0 ? 'GOT' : 'GIVEN';
+            const actionLabel = bal > 0 ? `৳${absBal.toLocaleString('en-IN')} টাকা পেয়েছেন` : `৳${absBal.toLocaleString('en-IN')} টাকা দিয়েছেন`;
+            if (!confirm(`${currentActiveDebtContact.personName} এর সাথে হিসাব ০ (Settled) করতে চান?\n(${actionLabel} হিসেবে রেকর্ড হবে)`)) return;
+            document.getElementById('debt-new-amount').value = absBal;
+            if (!document.getElementById('debt-new-date').value) {
+                document.getElementById('debt-new-date').value = getLocalDateString(new Date());
+            }
+            window.handleDebtTransaction(settleType);
+        });
+    }
+
+    // Manual Debt Balance Reconciliation
+    const btnReconcileDebt = document.getElementById('btn-reconcile-debt');
+    if (btnReconcileDebt) {
+        btnReconcileDebt.addEventListener('click', async () => {
+            if (!currentUser || !currentActiveDebtContact) return;
+            const currentBal = parseFloat(currentActiveDebtContact.netBalance) || 0;
+            const input = prompt(
+                `${currentActiveDebtContact.personName} এর বর্তমান সঠিক নিট ব্যালেন্স লিখুন:\n• আপনি পাবেন (পাওনা) হলে পজিটিভ লিখুন (যেমন: 1500)\n• আপনি দিবেন (দেনা) হলে মাইনাস দিন (যেমন: -500)\n• পরিশোধিত হলে 0 লিখুন`,
+                String(currentBal)
+            );
+            if (input === null) return;
+            const targetBal = parseFloat(input.trim());
+            if (!Number.isFinite(targetBal)) return showToast('সঠিক সংখ্যা দিন', 'error');
+            const diff = safeMath.sub(targetBal, currentBal);
+            if (diff === 0) return showToast('ব্যালেন্স একই আছে', 'info');
+
+            try {
+                const id = currentActiveDebtContact.id;
+                const todayStr = getLocalDateString(new Date());
+                const ledgerRef = db.collection('users').doc(currentUser.uid).collection('ledgers').doc(id);
+                await ledgerRef.update({ netBalance: targetBal, lastUpdated: todayStr });
+                await ledgerRef.collection('history').add({
+                    amount: diff,
+                    type: 'ADJUSTMENT',
+                    date: todayStr,
+                    note: `ম্যানুয়াল ব্যালেন্স সমন্বয় (৳${currentBal} ➔ ৳${targetBal})`,
+                    createdAt: new Date().toISOString()
+                });
+                currentActiveDebtContact.netBalance = targetBal;
+                window.updateDebtUI(targetBal);
+                window.loadDebtHistory(id);
+                loadDebts();
+                loadDashboard();
+                showToast('দেনা-পাওনা ব্যালেন্স সফলভাবে মেলানো হয়েছে!', 'success');
+            } catch (e) {
+                console.error(e);
+                showToast('সমন্বয় করতে সমস্যা হয়েছে', 'error');
+            }
+        });
+    }
 
     window.handleDebtTransaction = async (type) => {
         const id = document.getElementById('current-ledger-id').value;
@@ -3563,6 +3812,9 @@ document.addEventListener('DOMContentLoaded', () => {
             welcomeNameEl.innerText = displayName;
         }
 
+        if (doc.exists && doc.data().openingBalances) {
+            openingBalancesMap = { ...doc.data().openingBalances };
+        }
         userAccountsList = accounts;
         renderWalletCards(userAccountsList, accountBalancesMap);
 
@@ -4426,7 +4678,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const hd = h.data();
                 const amt = parseFloat(hd.amount) || 0;
                 const isGiven = hd.type === 'GIVEN';
-                const isInitial = hd.type === 'INITIAL';
+                const isInitial = hd.type === 'INITIAL' || hd.type === 'ADJUSTMENT';
 
                 if (isGiven) {
                     totalGiven = safeMath.add(totalGiven, Math.abs(amt));
@@ -4441,7 +4693,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const typeBadge = isGiven
                     ? '<span style="color:#059669; font-weight:600; background:rgba(5,150,105,0.1); padding:3px 8px; border-radius:4px;">টাকা দিলাম (Lent)</span>'
                     : (isInitial
-                        ? '<span style="color:#6b7280; font-weight:600; background:rgba(107,114,128,0.12); padding:3px 8px; border-radius:4px;">প্রারম্ভিক হিসাব (Initial)</span>'
+                        ? `<span style="color:#6b7280; font-weight:600; background:rgba(107,114,128,0.12); padding:3px 8px; border-radius:4px;">${hd.type === 'ADJUSTMENT' ? 'হিসাব সমন্বয় (Adjust)' : 'প্রারম্ভিক হিসাব (Initial)'}</span>`
                         : '<span style="color:#2563eb; font-weight:600; background:rgba(37,99,235,0.1); padding:3px 8px; border-radius:4px;">টাকা পেলাম (Received)</span>');
 
                 const showInGivenCol = isGiven || (isInitial && amt >= 0);

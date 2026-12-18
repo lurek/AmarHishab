@@ -152,6 +152,10 @@
                         </button>
                     </div>
                     <div class="balance-amount"><span id="current-balance">৳0.00</span></div>
+                    <div class="net-worth-pill" title="বর্তমান ব্যালেন্স + মোট পাওনা - মোট দেনা">
+                        <span class="nw-label"><i class="fas fa-scale-balanced"></i> দেনা-পাওনাসহ নিট ব্যালেন্স:</span>
+                        <strong id="net-worth-balance">৳0.00</strong>
+                    </div>
 
                     <div class="stats-container">
                         <!-- Row 1: Primary Month Focus (Wide & Spacious) -->
@@ -225,8 +229,11 @@
                 <!-- Per-Account Live Wallet Balances -->
                 <section class="wallets-section" aria-label="একাউন্ট ব্যালেন্স">
                     <div class="section-header-row">
-                        <h3><i class="fas fa-wallet" style="color: var(--primary-color); margin-right: 6px;"></i>একাউন্ট ব্যালেন্স</h3>
-                        <button id="manage-wallets-btn" type="button" class="section-link-btn">ম্যানেজ</button>
+                        <h3><i class="fas fa-wallet" style="color: var(--primary-color); margin-right: 6px;"></i>একাউন্ট ব্যালেন্স <span class="wallet-tap-hint">(ট্যাপ করে মিলান)</span></h3>
+                        <div style="display:flex; align-items:center; gap:4px;">
+                            <button id="recalc-wallets-btn" type="button" class="section-link-btn" title="সব হিসাব রিক্যালকুলেট করুন"><i class="fas fa-sync-alt"></i></button>
+                            <button id="manage-wallets-btn" type="button" class="section-link-btn">ম্যানেজ</button>
+                        </div>
                     </div>
                     <div id="wallets-list" class="wallets-scroll-grid">
                         <!-- Wallet cards injected by script.js -->
@@ -1041,15 +1048,18 @@
                     </button>
                 </div>
                 <div class="debt-aux-row">
+                    <button id="btn-settle-debt" class="btn-debt-secondary btn-compact-tool" type="button" title="বাকি টাকা ১-ক্লিকে পরিশোধ করুন">
+                        <i class="fas fa-check-double" style="color: var(--success-color);"></i> সেটেল
+                    </button>
+                    <button id="btn-reconcile-debt" class="btn-debt-secondary btn-compact-tool" type="button" title="ব্যালেন্স ম্যানুয়ালি মিলান">
+                        <i class="fas fa-sliders" style="color: var(--primary-color);"></i> মিলান
+                    </button>
                     <button id="btn-debt-reminder" class="whatsapp-reminder-btn btn-compact-tool" type="button">
                         <i class="fab fa-whatsapp"></i> তাগাদা
                     </button>
                     <button id="btn-debt-statement-pdf" class="btn-debt-secondary btn-compact-tool" type="button">
                         <i class="fas fa-file-pdf" style="color: #ef4444;"></i> PDF
                     </button>
-                    <span class="debt-formula-hint" title="'দিলাম' মানে পাওনা বাড়ে | 'পেলাম' মানে দেনা বাড়ে/পরিশোধ হলো">
-                        <i class="fas fa-info-circle"></i> হিসাব নিয়ম
-                    </span>
                 </div>
             </div>
 
@@ -1246,6 +1256,41 @@
                         <i class="fas fa-handshake"></i> দেনা-পাওনায় যোগ
                     </button>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Wallet Balance Manual Adjustment Modal -->
+    <div id="wallet-adjust-modal" class="modal">
+        <div class="modal-content" style="max-width: 420px;">
+            <div class="modal-header">
+                <div>
+                    <h3 id="wallet-adjust-title">একাউন্ট ব্যালেন্স মিলান</h3>
+                    <p style="font-size: 0.78rem; color: var(--secondary-color);">আপনার হাতে/একাউন্টে বর্তমানে ঠিক যত টাকা আছে তা লিখুন</p>
+                </div>
+                <span class="close-btn" aria-label="Close">&times;</span>
+            </div>
+            <input type="hidden" id="wallet-adjust-account">
+            <div class="wallet-adjust-stats">
+                <div>
+                    <span>অ্যাপে বর্তমান ব্যালেন্স</span>
+                    <strong id="wallet-adjust-current">৳0.00</strong>
+                </div>
+                <div>
+                    <span>বর্তমান ওপেনিং ব্যালেন্স</span>
+                    <strong id="wallet-adjust-opening">৳0.00</strong>
+                </div>
+            </div>
+            <label for="wallet-adjust-target" style="font-size: 0.82rem; font-weight: 600; color: var(--text-color); display: block; margin-bottom: 6px;">বাস্তব বর্তমান ব্যালেন্স (৳):</label>
+            <input type="number" step="0.01" id="wallet-adjust-target" placeholder="যেমন: ১২৫০০">
+            <p id="wallet-adjust-diff-preview" class="wallet-adjust-diff-preview"></p>
+            <div style="display: flex; gap: 8px; margin-top: 12px;">
+                <button type="button" id="save-wallet-adjust-btn" class="primary-btn" style="flex: 2;">
+                    <i class="fas fa-check"></i> ব্যালেন্স আপডেট করুন
+                </button>
+                <button type="button" id="reset-wallet-opening-btn" class="btn-debt-secondary" style="flex: 1; justify-content: center;" title="ওপেনিং ব্যালেন্স ০ করুন">
+                    রিসেট
+                </button>
             </div>
         </div>
     </div>

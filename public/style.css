@@ -3551,3 +3551,89 @@ body.dark-mode .mess-result-box {
     display: flex;
     gap: 8px;
 }
+
+
+/* ==========================================
+   BALANCE RECONCILIATION, NET WORTH PILL
+   & MANUAL WALLET ADJUSTMENT MODAL
+   ========================================== */
+
+.net-worth-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 4px 0 12px;
+    padding: 5px 12px;
+    border-radius: var(--radius-full);
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    font-size: 0.78rem;
+    color: rgba(255, 255, 255, 0.94);
+    backdrop-filter: blur(6px);
+}
+
+.net-worth-pill .nw-label {
+    opacity: 0.88;
+}
+
+.net-worth-pill strong {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.wallet-tap-hint {
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--secondary-color);
+    margin-left: 4px;
+}
+
+.wallet-card {
+    cursor: pointer;
+}
+
+.wallet-card-edit-hint {
+    font-size: 0.68rem;
+    color: var(--secondary-color);
+    opacity: 0.75;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.wallet-adjust-stats {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin: 10px 0 14px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--light-bg);
+    border: 1px solid var(--border-color);
+}
+
+body.dark-mode .wallet-adjust-stats {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: var(--border-color-dark);
+}
+
+.wallet-adjust-stats span {
+    display: block;
+    font-size: 0.72rem;
+    color: var(--secondary-color);
+    margin-bottom: 2px;
+}
+
+.wallet-adjust-stats strong {
+    font-size: 0.95rem;
+    color: var(--text-color);
+    font-variant-numeric: tabular-nums;
+}
+
+.wallet-adjust-diff-preview {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--primary-color);
+    min-height: 18px;
+    margin-top: 4px;
+}
