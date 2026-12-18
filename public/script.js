@@ -203,6 +203,60 @@ document.addEventListener('DOMContentLoaded', () => {
         return dt;
     };
 
+    const triggerHaptic = (type = 'light') => {
+        try {
+            const haptics = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics;
+            if (!haptics) return;
+            if (type === 'success' && haptics.notification) {
+                haptics.notification({ type: 'SUCCESS' });
+            } else if (haptics.impact) {
+                haptics.impact({ style: type === 'medium' ? 'MEDIUM' : 'LIGHT' });
+            }
+        } catch (_) { /* web or unsupported */ }
+    };
+
+    const evaluateSafeMathExpr = (raw) => {
+        const bnMap = { '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9' };
+        const str = String(raw || '').replace(/[০-৯]/g, d => bnMap[d]).replace(/\s+/g, '');
+        if (!str || !/^[0-9+\-*/.()]+$/.test(str)) return NaN;
+        // Tokenize and evaluate safely without eval()
+        const tokens = str.match(/(\d+(?:\.\d+)?|[+\-*/])/g);
+        if (!tokens || tokens.join('') !== str) return NaN;
+        const vals = [];
+        const ops = [];
+        const prec = { '+': 1, '-': 1, '*': 2, '/': 2 };
+        const applyOp = () => {
+            const b = vals.pop();
+            const a = vals.pop();
+            const op = ops.pop();
+            if (a === undefined || b === undefined) return false;
+            if (op === '+') vals.push(a + b);
+            else if (op === '-') vals.push(a - b);
+            else if (op === '*') vals.push(a * b);
+            else if (op === '/') {
+                if (b === 0) return false;
+                vals.push(a / b);
+            }
+            return true;
+        };
+        for (let i = 0; i < tokens.length; i++) {
+            const tok = tokens[i];
+            if (/^\d/.test(tok)) {
+                vals.push(parseFloat(tok));
+            } else {
+                while (ops.length && prec[ops[ops.length - 1]] >= prec[tok]) {
+                    if (!applyOp()) return NaN;
+                }
+                ops.push(tok);
+            }
+        }
+        while (ops.length) {
+            if (!applyOp()) return NaN;
+        }
+        if (vals.length !== 1 || !Number.isFinite(vals[0])) return NaN;
+        return Math.round(vals[0] * 100) / 100;
+    };
+
     // --- MATH HELPER ---
     const safeMath = {
         add: (a, b) => Math.round((parseFloat(a || 0) + parseFloat(b || 0)) * 100) / 100,
@@ -471,6 +525,8 @@ document.addEventListener('DOMContentLoaded', () => {
         setupPinLock();
         setupVoiceAndReceipt();
         setupMessSplitter();
+        setupOfflineAndBackup();
+        setupAmountCalculator();
     };
 
     // --- AUTO-SYNC LATEST GITHUB RELEASE & APK LINKS ---
@@ -1003,6 +1059,7 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const switchTab = (tabName) => {
+        triggerHaptic('light');
         navItems.forEach(item => {
             item.classList.toggle('active', item.getAttribute('data-target') === tabName);
         });
@@ -1670,8 +1727,14 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         const pageItems = itemsToRender.slice(start, end);
+        const calContainer = document.getElementById('history-calendar-container');
+        if (calContainer) {
+            calContainer.classList.toggle('hidden', currentHistoryViewMode !== 'calendar');
+        }
 
-        if (pageItems.length === 0) {
+        if (currentHistoryViewMode === 'calendar') {
+            renderHistoryCalendar(itemsToRender);
+        } else if (pageItems.length === 0) {
             if (page === 1) noMoreDataEl.classList.remove('hidden');
         } else {
             if (currentHistoryViewMode === 'simplified') {
@@ -2012,6 +2075,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             renderChart(categoryMap);
             loadSixMonthCashflow(userRef, today);
+            loadCashflowForecast(userRef, today);
 
             let expList = [];
             snapshot.forEach(doc => { if (doc.data().type === 'expense') expList.push(doc.data()) });
@@ -2313,11 +2377,16 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         snap.forEach(doc => {
             const data = doc.data();
+            const target = parseFloat(data.target) || 0;
+            const saved = parseFloat(data.saved || data.currentAmount || 0) || 0;
+            const pct = target > 0 ? Math.min(100, Math.round((saved / target) * 100)) : 0;
             const div = document.createElement('div');
             div.className = 'saving-card-mini';
             div.innerHTML = `
                 <h4>${escapeHtml(data.name)}</h4>
-                <p>🎯 ৳${escapeHtml(data.target)}</p>
+                <p>🎯 ৳${target.toLocaleString('en-IN')}</p>
+                <div class="saving-progress-track"><div class="saving-progress-fill" style="width:${pct}%;"></div></div>
+                <div class="saving-card-meta"><span>জমা: ৳${saved.toLocaleString('en-IN')}</span><span>${pct}%</span></div>
             `;
             list.appendChild(div);
         });
@@ -2770,8 +2839,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // 1. Populate Manage List (Modal)
             if (manageList) {
+                const target = parseFloat(data.target) || 0;
+                const saved = parseFloat(data.saved || data.currentAmount || 0) || 0;
+                const pct = target > 0 ? Math.min(100, Math.round((saved / target) * 100)) : 0;
                 const li = document.createElement('li');
-                li.innerHTML = `${escapeHtml(data.name)} - 🎯 ৳${escapeHtml(data.target)} <button style="color:red;border:none;background:none;float:right" onclick="deleteSavings('${escapeHtml(doc.id)}')"><i class="fas fa-trash"></i></button>`;
+                li.className = 'saving-manage-row';
+                li.innerHTML = `
+                    <div class="saving-manage-top">
+                        <strong>${escapeHtml(data.name)}</strong>
+                        <div style="display:flex; align-items:center; gap:6px;">
+                            <button type="button" class="saving-deposit-btn">+ জমা</button>
+                            <button type="button" style="color:var(--danger-color);border:none;background:none;cursor:pointer;" onclick="deleteSavings('${escapeHtml(doc.id)}')"><i class="fas fa-trash"></i></button>
+                        </div>
+                    </div>
+                    <div class="saving-progress-track"><div class="saving-progress-fill" style="width:${pct}%;"></div></div>
+                    <div class="saving-card-meta"><span>জমা: ৳${saved.toLocaleString('en-IN')} / ৳${target.toLocaleString('en-IN')}</span><span>${pct}%</span></div>
+                `;
+                const depBtn = li.querySelector('.saving-deposit-btn');
+                if (depBtn) {
+                    depBtn.addEventListener('click', () => window.depositToSavings(doc.id, data.name, saved));
+                }
                 manageList.appendChild(li);
             }
 
@@ -2942,13 +3029,18 @@ document.addEventListener('DOMContentLoaded', () => {
         document.querySelectorAll('.amount-chip').forEach(chip => {
             chip.addEventListener('click', (e) => {
                 e.preventDefault();
+                triggerHaptic('light');
                 const addVal = parseFloat(chip.getAttribute('data-amount')) || 0;
-                const currVal = parseFloat(tAmount.value) || 0;
-                tAmount.value = currVal + addVal;
+                const evalCurr = evaluateSafeMathExpr(tAmount.value);
+                const currVal = Number.isFinite(evalCurr) ? evalCurr : (parseFloat(tAmount.value) || 0);
+                tAmount.value = safeMath.add(currVal, addVal);
+                const prev = document.getElementById('t-amount-calc-preview');
+                if (prev) prev.classList.add('hidden');
             });
         });
 
         fabBtn.addEventListener('click', () => {
+            triggerHaptic('medium');
             addModal.classList.add('open');
             tName.value = '';
             tAmount.value = '';
@@ -2969,9 +3061,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // SAVE TRANSACTION (Unified)
         saveTransactionBtn.addEventListener('click', async () => {
-            const name = tName.value.trim(); const amount = parseFloat(tAmount.value); const date = tDate.value;
+            const name = tName.value.trim();
+            const evaluatedAmt = evaluateSafeMathExpr(tAmount.value);
+            const amount = Number.isFinite(evaluatedAmt) ? evaluatedAmt : parseFloat(tAmount.value);
+            const date = tDate.value;
             if (!Number.isFinite(amount) || amount <= 0 || !date) return showToast("সঠিক পরিমাণ (> ০) এবং তারিখ দিন", "error");
             if (currentType !== 'transfer' && !name) return showToast("বিবরণ / নাম দিন", "error");
+            triggerHaptic('success');
 
             saveTransactionBtn.disabled = true; saveTransactionBtn.textContent = "সেভ হচ্ছে...";
             const userRef = db.collection('users').doc(currentUser.uid);
@@ -5404,6 +5500,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const handleDigit = async (digit) => {
             if (enteredPin.length >= 4) return;
+            triggerHaptic('light');
             enteredPin += digit;
             renderDots();
             if (errorMsg) errorMsg.classList.add('hidden');
@@ -5630,9 +5727,306 @@ document.addEventListener('DOMContentLoaded', () => {
                     loadDebts();
                     loadDashboard();
                     modal.classList.remove('open');
+            } catch (e) {
+                console.error(e);
+                showToast('দেনা-পাওনায় যোগ করতে সমস্যা হয়েছে', 'error');
+            }
+        });
+    }
+};
+
+    // ==========================================
+    // PERSONAL CALENDAR VIEW, INLINE CALCULATOR,
+    // SAVINGS DEPOSIT, FORECAST, OFFLINE & BACKUP
+    // ==========================================
+    let selectedCalendarDate = null;
+
+    const renderHistoryCalendar = (items) => {
+        const container = document.getElementById('history-calendar-container');
+        if (!container) return;
+
+        const now = new Date();
+        let year = now.getFullYear();
+        let month = now.getMonth();
+        if (filterDate && filterDate.value) {
+            const [yStr, mStr] = filterDate.value.split('-');
+            const y = parseInt(yStr, 10);
+            const m = parseInt(mStr, 10) - 1;
+            if (Number.isFinite(y) && Number.isFinite(m)) {
+                year = y;
+                month = m;
+            }
+        }
+
+        const monthNamesBn = ['জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন', 'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর'];
+        const firstDay = new Date(year, month, 1).getDay();
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+        const todayStr = getLocalDateString(now);
+
+        const dayMap = {};
+        items.forEach(t => {
+            if (!t.date) return;
+            if (!dayMap[t.date]) dayMap[t.date] = { inc: 0, exp: 0, list: [] };
+            const amt = parseFloat(t.amount) || 0;
+            if (t.type === 'income') dayMap[t.date].inc = safeMath.add(dayMap[t.date].inc, amt);
+            else if (t.type === 'expense') dayMap[t.date].exp = safeMath.add(dayMap[t.date].exp, amt);
+            dayMap[t.date].list.push(t);
+        });
+
+        const fmtShort = (n) => n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k` : `${Math.round(n)}`;
+
+        let cellsHtml = '';
+        for (let i = 0; i < firstDay; i++) {
+            cellsHtml += '<div class="cal-day-cell empty"></div>';
+        }
+        for (let d = 1; d <= daysInMonth; d++) {
+            const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+            const info = dayMap[dateStr];
+            const isToday = dateStr === todayStr ? 'today' : '';
+            const isSel = dateStr === selectedCalendarDate ? 'selected' : '';
+            cellsHtml += `
+                <button type="button" class="cal-day-cell ${isToday} ${isSel}" data-cal-date="${dateStr}">
+                    <span class="cal-day-num">${translateNumber(d)}</span>
+                    ${info && info.inc > 0 ? `<span class="cal-day-inc">+${fmtShort(info.inc)}</span>` : ''}
+                    ${info && info.exp > 0 ? `<span class="cal-day-exp">-${fmtShort(info.exp)}</span>` : ''}
+                </button>
+            `;
+        }
+
+        container.innerHTML = `
+            <div class="cal-header-row">
+                <h4>${monthNamesBn[month]} ${translateNumber(year)}</h4>
+                ${selectedCalendarDate ? `<button type="button" id="cal-clear-day" class="section-link-btn">সব দিন দেখুন</button>` : '<span style="font-size:0.72rem; color:var(--secondary-color);">দিনে ট্যাপ করুন</span>'}
+            </div>
+            <div class="cal-weekdays"><span>রবি</span><span>সোম</span><span>মঙ্গল</span><span>বুধ</span><span>বৃহঃ</span><span>শুক্র</span><span>শনি</span></div>
+            <div class="cal-days-grid">${cellsHtml}</div>
+        `;
+
+        container.querySelectorAll('.cal-day-cell[data-cal-date]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                triggerHaptic('light');
+                const clicked = btn.getAttribute('data-cal-date');
+                selectedCalendarDate = selectedCalendarDate === clicked ? null : clicked;
+                renderHistoryCalendar(items);
+            });
+        });
+
+        const clearBtn = document.getElementById('cal-clear-day');
+        if (clearBtn) {
+            clearBtn.addEventListener('click', () => {
+                selectedCalendarDate = null;
+                renderHistoryCalendar(items);
+            });
+        }
+
+        mainTransactionList.innerHTML = '';
+        const listToShow = selectedCalendarDate ? (dayMap[selectedCalendarDate]?.list || []) : items.slice(0, 20);
+        if (listToShow.length === 0) {
+            noMoreDataEl.classList.remove('hidden');
+        } else {
+            noMoreDataEl.classList.add('hidden');
+            listToShow.forEach(item => renderTransactionItem(item));
+        }
+    };
+
+    window.depositToSavings = async (goalId, goalName, currentSaved) => {
+        if (!currentUser) return;
+        const raw = prompt(`${goalName} গোলে কত টাকা জমা করবেন? (৳)`);
+        if (raw === null) return;
+        const addAmt = parseFloat(raw.trim());
+        if (!Number.isFinite(addAmt) || addAmt <= 0) return showToast('সঠিক পরিমাণ (> ০) দিন', 'error');
+        try {
+            const newSaved = safeMath.add(currentSaved || 0, addAmt);
+            await db.collection('users').doc(currentUser.uid).collection('savings').doc(goalId).update({ saved: newSaved });
+            triggerHaptic('success');
+            showToast(`৳${addAmt.toLocaleString('en-IN')} সেভিংস গোলে জমা হয়েছে!`, 'success');
+            loadSavingsGoals();
+            loadHomeSavings();
+        } catch (e) {
+            console.error(e);
+            showToast('জমা করতে সমস্যা হয়েছে', 'error');
+        }
+    };
+
+    const loadCashflowForecast = async (userRef, today) => {
+        const pill = document.getElementById('cashflow-forecast-pill');
+        if (!pill) return;
+        try {
+            const todayStr = getLocalDateString(today);
+            const endOfMonthStr = getLocalDateString(new Date(today.getFullYear(), today.getMonth() + 1, 0));
+            const recSnap = await userRef.collection('recurring_templates').where('active', '==', true).get();
+            let upcomingBills = 0;
+            recSnap.forEach(doc => {
+                const d = doc.data();
+                if (d.nextDueDate && d.nextDueDate > todayStr && d.nextDueDate <= endOfMonthStr) {
+                    upcomingBills = safeMath.add(upcomingBills, parseFloat(d.amount) || 0);
+                }
+            });
+            const projected = safeMath.sub(currentBalanceValue, upcomingBills);
+            pill.classList.remove('hidden');
+            pill.innerHTML = `
+                <span><i class="fas fa-chart-line" style="margin-right:5px;"></i>মাস শেষে আনুমানিক ব্যালেন্স:</span>
+                <strong>${formatCurrencyDisplay(projected)}</strong>
+            `;
+        } catch (e) {
+            console.warn('Forecast warning:', e);
+        }
+    };
+
+    const setupAmountCalculator = () => {
+        const preview = document.getElementById('t-amount-calc-preview');
+        if (!tAmount || !preview) return;
+        tAmount.addEventListener('input', () => {
+            const raw = tAmount.value.trim();
+            if (/[+\-*/]/.test(raw)) {
+                const res = evaluateSafeMathExpr(raw);
+                if (Number.isFinite(res) && res > 0) {
+                    preview.textContent = `= ৳${res.toLocaleString('en-IN')}`;
+                    preview.classList.remove('hidden');
+                    return;
+                }
+            }
+            preview.classList.add('hidden');
+        });
+        tAmount.addEventListener('blur', () => {
+            const raw = tAmount.value.trim();
+            if (/[+\-*/]/.test(raw)) {
+                const res = evaluateSafeMathExpr(raw);
+                if (Number.isFinite(res) && res > 0) {
+                    tAmount.value = res;
+                    preview.classList.add('hidden');
+                }
+            }
+        });
+    };
+
+    const setupOfflineAndBackup = () => {
+        const banner = document.getElementById('offline-status-banner');
+        const syncOfflineUI = (showToastOnOnline = false) => {
+            const isOffline = !navigator.onLine;
+            if (banner) banner.classList.toggle('hidden', !isOffline);
+            if (!isOffline && showToastOnOnline) {
+                showToast('ইন্টারনেট সংযোগ ফিরেছে — ডাটা সিঙ্ক হচ্ছে!', 'success');
+            }
+        };
+        syncOfflineUI(false);
+        window.addEventListener('online', () => syncOfflineUI(true));
+        window.addEventListener('offline', () => syncOfflineUI(false));
+
+        const backupBtn = document.getElementById('btn-json-backup');
+        const restoreBtn = document.getElementById('btn-json-restore');
+        const restoreInput = document.getElementById('json-restore-file');
+
+        if (backupBtn) {
+            backupBtn.addEventListener('click', async () => {
+                if (!currentUser) return;
+                try {
+                    showToast('সম্পূর্ণ ব্যাকআপ তৈরি হচ্ছে...', 'info');
+                    const userRef = db.collection('users').doc(currentUser.uid);
+                    const [profileSnap, expSnap, recSnap, savSnap, ledSnap] = await Promise.all([
+                        userRef.get(),
+                        userRef.collection('expenses').get(),
+                        userRef.collection('recurring_templates').get(),
+                        userRef.collection('savings').get(),
+                        userRef.collection('ledgers').get()
+                    ]);
+
+                    const ledgers = [];
+                    for (const ldoc of ledSnap.docs) {
+                        const hSnap = await ldoc.ref.collection('history').get();
+                        ledgers.push({
+                            id: ldoc.id,
+                            data: ldoc.data(),
+                            history: hSnap.docs.map(h => ({ id: h.id, data: h.data() }))
+                        });
+                    }
+
+                    const payload = {
+                        app: 'AmarHishab',
+                        version: APP_VERSION,
+                        exportedAt: new Date().toISOString(),
+                        profile: profileSnap.exists ? profileSnap.data() : {},
+                        expenses: expSnap.docs.map(d => ({ id: d.id, data: d.data() })),
+                        recurring_templates: recSnap.docs.map(d => ({ id: d.id, data: d.data() })),
+                        savings: savSnap.docs.map(d => ({ id: d.id, data: d.data() })),
+                        ledgers
+                    };
+
+                    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `AmarHishab_Backup_${getLocalDateString(new Date())}.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(url);
+                    showToast('সম্পূর্ণ JSON ব্যাকআপ ডাউনলোড হয়েছে!', 'success');
                 } catch (e) {
                     console.error(e);
-                    showToast('দেনা-পাওনায় যোগ করতে সমস্যা হয়েছে', 'error');
+                    showToast('ব্যাকআপ তৈরি করতে সমস্যা হয়েছে', 'error');
+                }
+            });
+        }
+
+        if (restoreBtn && restoreInput) {
+            restoreBtn.addEventListener('click', () => restoreInput.click());
+            restoreInput.addEventListener('change', async (e) => {
+                const file = e.target.files && e.target.files[0];
+                if (!file || !currentUser) return;
+                if (!confirm('এই ব্যাকআপ ফাইল থেকে ডাটা রিস্টোর করতে চান? (বিদ্যমান রেকর্ডগুলোর সাথে মার্জ হবে)')) {
+                    restoreInput.value = '';
+                    return;
+                }
+                try {
+                    const text = await file.text();
+                    const parsed = JSON.parse(text);
+                    if (!parsed || parsed.app !== 'AmarHishab') {
+                        throw new Error('এটি সঠিক AmarHishab ব্যাকআপ ফাইল নয়');
+                    }
+                    const userRef = db.collection('users').doc(currentUser.uid);
+                    if (parsed.profile && typeof parsed.profile === 'object') {
+                        await userRef.set(parsed.profile, { merge: true });
+                    }
+                    const restoreCol = async (colName, items = []) => {
+                        for (let i = 0; i < items.length; i += 400) {
+                            const batch = db.batch();
+                            items.slice(i, i + 400).forEach(it => {
+                                if (it && it.id && it.data) {
+                                    batch.set(userRef.collection(colName).doc(it.id), it.data, { merge: true });
+                                }
+                            });
+                            await batch.commit();
+                        }
+                    };
+                    await restoreCol('expenses', parsed.expenses);
+                    await restoreCol('recurring_templates', parsed.recurring_templates);
+                    await restoreCol('savings', parsed.savings);
+                    if (Array.isArray(parsed.ledgers)) {
+                        for (const l of parsed.ledgers) {
+                            if (!l || !l.id || !l.data) continue;
+                            const lRef = userRef.collection('ledgers').doc(l.id);
+                            await lRef.set(l.data, { merge: true });
+                            if (Array.isArray(l.history)) {
+                                for (const h of l.history) {
+                                    if (h && h.id && h.data) await lRef.collection('history').doc(h.id).set(h.data, { merge: true });
+                                }
+                            }
+                        }
+                    }
+                    showToast('ব্যাকআপ সফলভাবে রিস্টোর হয়েছে!', 'success');
+                    await recalculateStats();
+                    loadUserSettings();
+                    loadDebts();
+                    loadRecurringTemplates();
+                    loadSavingsGoals();
+                    loadHomeSavings();
+                    loadFirstPageTransactions();
+                } catch (err) {
+                    console.error(err);
+                    showToast(err.message || 'রিস্টোর করতে সমস্যা হয়েছে', 'error');
+                } finally {
+                    restoreInput.value = '';
                 }
             });
         }
