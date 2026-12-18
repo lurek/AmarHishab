@@ -121,8 +121,12 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             mkdir -p android/app/release
-            echo "$KEYSTORE_BASE64" | base64 --decode > android/app/release/amarhishab-release.jks
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > android/app/release/amarhishab-release.jks
             echo "Decoded release keystore from KEYSTORE_BASE64 secret."
+          fi
+          if [ ! -f "android/app/release/amarhishab-release.jks" ]; then
+            echo "::error::Missing android/app/release/amarhishab-release.jks! Add KEYSTORE_BASE64 to GitHub Actions Secrets."
+            exit 1
           fi
 
       - name: Build Signed Release APK
