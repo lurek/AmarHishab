@@ -1,8 +1,8 @@
 {
-  "version": "3.9",
-  "tag": "v3.9",
-  "apkUrl": "https://github.com/lurek/AmarHishab/releases/latest/download/AmarHishab-Release.apk",
+  "version": "4.0",
+  "tag": "v4.0",
+  "apkUrl": "https://github.com/lurek/AmarHishab/releases/download/v4.0/AmarHishab-v4.0.apk",
   "latestUrl": "https://github.com/lurek/AmarHishab/releases/latest/download/AmarHishab-Release.apk",
   "releasesPageUrl": "https://github.com/lurek/AmarHishab/releases",
-  "updatedAt": "2026-10-28T08:00:00Z"
+  "updatedAt": "2026-12-18T05:35:00Z"
 }

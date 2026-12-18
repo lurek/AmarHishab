@@ -1,5 +1,5 @@
 // --- CONSTANTS ---
-const APP_VERSION = '3.10';
+const APP_VERSION = '4.0';
 const GITHUB_REPO = 'lurek/AmarHishab';
 
 document.addEventListener('DOMContentLoaded', () => {

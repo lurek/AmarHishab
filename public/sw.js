@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jomakhoroch-cache-v3.10';
+const CACHE_NAME = 'jomakhoroch-cache-v4.0';
 // Core files to cache immediately
 const urlsToCache = [
   '/',
