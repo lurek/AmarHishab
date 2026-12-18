@@ -1,6 +1,7 @@
 :root {
     /* Modern Fintech Indigo Theme */
     --primary-color: #4f46e5;
+    --primary-hover: #4338ca;
     --primary-light: #6366f1;
     --primary-dark: #3730a3;
     --primary-gradient: linear-gradient(135deg, #4f46e5 0%, #312e81 100%);
@@ -2662,4 +2663,438 @@ body.dark-mode .debt-balance-banner {
 
 .debt-history-amount.initial {
     color: var(--secondary-color);
+}
+
+
+/* ==========================================
+   PHASE 1: WALLET CARDS, CATEGORY BUDGETS,
+   WALLET SYNC & MODERN FINTECH DESIGN POLISH
+   ========================================== */
+
+/* Subtle Section Header Row */
+.section-header-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+}
+
+.section-header-row h3 {
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: var(--text-color);
+    margin: 0;
+}
+
+.section-link-btn {
+    background: none;
+    border: none;
+    color: var(--primary-color);
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 4px 8px;
+    border-radius: var(--radius-full);
+    transition: background 0.2s ease;
+}
+
+.section-link-btn:hover {
+    background: rgba(79, 70, 229, 0.08);
+}
+
+.chart-subtitle-pill {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--primary-color);
+    background: rgba(79, 70, 229, 0.1);
+    padding: 3px 10px;
+    border-radius: var(--radius-full);
+}
+
+body.dark-mode .chart-subtitle-pill {
+    color: #a5b4fc;
+    background: rgba(99, 102, 241, 0.18);
+}
+
+/* Per-Account Wallet Cards */
+.wallets-section {
+    margin-bottom: 18px;
+}
+
+.wallets-scroll-grid {
+    display: flex;
+    gap: 12px;
+    overflow-x: auto;
+    padding: 2px 2px 8px;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+}
+
+.wallets-scroll-grid::-webkit-scrollbar {
+    display: none;
+}
+
+.wallet-card {
+    container-type: inline-size;
+    flex: 0 0 148px;
+    scroll-snap-align: start;
+    background: var(--card-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 16px;
+    padding: 13px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+    box-shadow: var(--shadow-sm);
+    position: relative;
+    overflow: hidden;
+    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.wallet-card::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    background: var(--wallet-accent, var(--primary-color));
+}
+
+.wallet-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+}
+
+.wallet-card-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.wallet-icon-badge {
+    width: 30px;
+    height: 30px;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.82rem;
+    color: var(--wallet-accent, var(--primary-color));
+    background: var(--wallet-accent-bg, rgba(79, 70, 229, 0.12));
+    flex-shrink: 0;
+}
+
+.wallet-card-name {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--secondary-color);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.wallet-card-amount {
+    font-size: 1.02rem;
+    font-weight: 700;
+    color: var(--text-color);
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+}
+
+.wallet-card-amount.negative {
+    color: var(--danger-color);
+}
+
+/* Account Brand Accents */
+.wallet-card[data-brand="bkash"] {
+    --wallet-accent: #e2136e;
+    --wallet-accent-bg: rgba(226, 19, 110, 0.12);
+}
+
+.wallet-card[data-brand="nagad"] {
+    --wallet-accent: #f26522;
+    --wallet-accent-bg: rgba(242, 101, 34, 0.12);
+}
+
+.wallet-card[data-brand="rocket"] {
+    --wallet-accent: #8c3494;
+    --wallet-accent-bg: rgba(140, 52, 148, 0.12);
+}
+
+.wallet-card[data-brand="cash"] {
+    --wallet-accent: #10b981;
+    --wallet-accent-bg: rgba(16, 185, 129, 0.12);
+}
+
+.wallet-card[data-brand="bank"] {
+    --wallet-accent: #3b82f6;
+    --wallet-accent-bg: rgba(59, 130, 246, 0.12);
+}
+
+body.dark-mode .wallet-card {
+    background: var(--card-bg-dark);
+    border-color: var(--border-color-dark);
+}
+
+/* Daily Safe-to-Spend & Category Budgets */
+.budget-daily-safe {
+    margin-top: 10px;
+    padding: 7px 12px;
+    border-radius: 10px;
+    background: rgba(16, 185, 129, 0.1);
+    color: #059669;
+    font-size: 0.78rem;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.budget-daily-safe.warning {
+    background: rgba(245, 158, 11, 0.12);
+    color: #d97706;
+}
+
+.budget-daily-safe.over {
+    background: rgba(244, 63, 94, 0.12);
+    color: #e11d48;
+}
+
+body.dark-mode .budget-daily-safe {
+    background: rgba(16, 185, 129, 0.15);
+    color: #34d399;
+}
+
+body.dark-mode .budget-daily-safe.warning {
+    background: rgba(245, 158, 11, 0.16);
+    color: #fbbf24;
+}
+
+body.dark-mode .budget-daily-safe.over {
+    background: rgba(244, 63, 94, 0.16);
+    color: #fb7185;
+}
+
+.category-budgets-progress {
+    margin-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.category-budgets-progress:empty {
+    display: none;
+}
+
+.cat-budget-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--border-color);
+}
+
+body.dark-mode .cat-budget-row {
+    border-top-color: var(--border-color-dark);
+}
+
+.cat-budget-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.76rem;
+    color: var(--secondary-color);
+}
+
+.cat-budget-meta strong {
+    color: var(--text-color);
+    font-weight: 600;
+}
+
+.cat-budget-bar-bg {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--light-border);
+    overflow: hidden;
+}
+
+body.dark-mode .cat-budget-bar-bg {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.cat-budget-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--primary-color);
+    transition: width 0.4s ease;
+}
+
+.cat-budget-bar-fill.warn {
+    background: var(--warning-color);
+}
+
+.cat-budget-bar-fill.danger {
+    background: var(--danger-color);
+}
+
+/* Budget Modal Category Inputs */
+.category-budget-section {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px dashed var(--border-color);
+}
+
+.category-budget-section h4 {
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--text-color);
+    margin: 0 0 10px 0;
+}
+
+.category-budget-inputs {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 200px;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+.cat-budget-input-row {
+    display: grid;
+    grid-template-columns: 1fr 120px;
+    align-items: center;
+    gap: 10px;
+}
+
+.cat-budget-input-row label {
+    font-size: 0.82rem;
+    color: var(--text-color);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cat-budget-input-row input {
+    margin: 0 !important;
+    padding: 7px 10px !important;
+    font-size: 0.84rem !important;
+}
+
+/* Debt-to-Wallet Sync Choice Card (no layout shift on check) */
+.wallet-sync-toggle {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    margin-top: 10px;
+    border-radius: 12px;
+    border: 2px solid var(--border-color);
+    background: var(--light-bg);
+    cursor: pointer;
+    transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.wallet-sync-toggle:has(> :checked) {
+    border-color: var(--primary-color);
+    background: rgba(79, 70, 229, 0.06);
+}
+
+.wallet-sync-toggle input[type="checkbox"] {
+    width: 17px;
+    height: 17px;
+    margin-top: 2px;
+    accent-color: var(--primary-color);
+    flex-shrink: 0;
+}
+
+.wallet-sync-title {
+    display: block;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-color);
+}
+
+.wallet-sync-sub {
+    display: block;
+    font-size: 0.72rem;
+    color: var(--secondary-color);
+    margin-top: 2px;
+}
+
+body.dark-mode .wallet-sync-toggle {
+    background: rgba(255, 255, 255, 0.03);
+    border-color: var(--border-color-dark);
+}
+
+body.dark-mode .wallet-sync-toggle:has(> :checked) {
+    border-color: var(--primary-light);
+    background: rgba(99, 102, 241, 0.14);
+}
+
+.debt-wallet-sync-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.wallet-sync-toggle.compact {
+    margin-top: 0;
+    padding: 6px 10px;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.wallet-sync-toggle.compact input[type="checkbox"] {
+    margin-top: 0;
+    width: 15px;
+    height: 15px;
+}
+
+#debt-detail-sync-account {
+    flex: 1;
+    margin: 0;
+    font-size: 0.8rem;
+}
+
+/* Enhanced Balance Card Fintech Glow & Tabular Figures */
+.balance-card {
+    position: relative;
+    overflow: hidden;
+}
+
+.balance-card::after {
+    content: "";
+    position: absolute;
+    top: -45%;
+    right: -18%;
+    width: 240px;
+    height: 240px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.16) 0%, transparent 70%);
+    pointer-events: none;
+}
+
+.balance-amount,
+.stat-value,
+.item-amount {
+    font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 768px) {
+    .wallets-scroll-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+        overflow-x: visible;
+    }
+
+    .wallet-card {
+        flex: initial;
+    }
 }

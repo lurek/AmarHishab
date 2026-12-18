@@ -154,8 +154,14 @@ document.addEventListener('DOMContentLoaded', () => {
     let transactions = [];
     let lastDoc = null; // Cursor for pagination
     let isFetching = false;
+    let pendingTransactionReload = false;
     let hasMore = true;
+    let currentPage = 1;
+    let pageStack = [];
     let chartInstance = null;
+    let cashflowChartInstance = null;
+    let userAccountsList = ['নগদ', 'বিকাশ', 'ব্যাংক'];
+    let accountBalancesMap = {};
     let currentType = 'expense'; // expense, income, transfer, debt, recurring
     let currentSuggestionNames = [];
     let isBalanceHidden = localStorage.getItem('balance_hidden') === 'true';
@@ -168,6 +174,29 @@ document.addEventListener('DOMContentLoaded', () => {
     window.customSmsApiUrl = '';
     window.userDisplayName = 'AmarHishab';
     const PAGE_SIZE = 20;
+
+    // --- SECURITY & DATE HELPERS ---
+    const escapeHtml = (str) => {
+        if (str === null || str === undefined) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    };
+
+    const parseLocalDate = (dateStr) => {
+        if (typeof dateStr !== 'string') return null;
+        const m = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return null;
+        const y = parseInt(m[1], 10);
+        const mo = parseInt(m[2], 10) - 1;
+        const d = parseInt(m[3], 10);
+        const dt = new Date(y, mo, d);
+        if (dt.getFullYear() !== y || dt.getMonth() !== mo || dt.getDate() !== d) return null;
+        return dt;
+    };
 
     // --- MATH HELPER ---
     const safeMath = {
@@ -188,6 +217,92 @@ document.addEventListener('DOMContentLoaded', () => {
     const updateBalanceDisplay = () => {
         if (currentBalanceEl) {
             currentBalanceEl.innerText = formatCurrencyDisplay(currentBalanceValue);
+        }
+        renderWalletCards(userAccountsList, accountBalancesMap);
+    };
+
+    const detectWalletBrand = (accName) => {
+        const lower = String(accName || '').toLowerCase();
+        if (lower.includes('bkash') || lower.includes('বিকাশ')) return { brand: 'bkash', icon: 'fa-mobile-screen' };
+        if (lower.includes('nagad') || lower.includes('নগদ')) return { brand: 'nagad', icon: 'fa-bolt' };
+        if (lower.includes('rocket') || lower.includes('রকেট')) return { brand: 'rocket', icon: 'fa-rocket' };
+        if (lower.includes('bank') || lower.includes('ব্যাংক') || lower.includes('card')) return { brand: 'bank', icon: 'fa-building-columns' };
+        if (lower.includes('cash') || lower.includes('ক্যাশ') || lower.includes('হাতে')) return { brand: 'cash', icon: 'fa-money-bill-wave' };
+        return { brand: 'default', icon: 'fa-wallet' };
+    };
+
+    const renderWalletCards = (accounts = [], balances = {}) => {
+        const container = document.getElementById('wallets-list');
+        if (!container) return;
+
+        const allAccountNames = Array.from(new Set([
+            ...(Array.isArray(accounts) ? accounts : []),
+            ...Object.keys(balances || {})
+        ])).filter(Boolean);
+
+        container.innerHTML = '';
+        if (allAccountNames.length === 0) {
+            container.innerHTML = '<p style="font-size:0.8rem; color:var(--secondary-color); padding:6px;">কোনো একাউন্ট যুক্ত নেই</p>';
+            return;
+        }
+
+        allAccountNames.forEach(acc => {
+            const bal = parseFloat((balances && balances[acc]) || 0) || 0;
+            const { brand, icon } = detectWalletBrand(acc);
+            const card = document.createElement('article');
+            card.className = 'wallet-card';
+            card.setAttribute('data-brand', brand);
+            card.innerHTML = `
+                <header class="wallet-card-header">
+                    <span class="wallet-icon-badge" aria-hidden="true"><i class="fas ${icon}"></i></span>
+                    <span class="wallet-card-name">${escapeHtml(acc)}</span>
+                </header>
+                <div class="wallet-card-amount ${bal < 0 ? 'negative' : ''}">${formatCurrencyDisplay(bal)}</div>
+            `;
+            container.appendChild(card);
+        });
+    };
+
+    const applyTransactionToAccountBalances = async (txnData, isRevert = false) => {
+        if (!currentUser || !txnData) return;
+        const amt = parseFloat(txnData.amount);
+        if (!Number.isFinite(amt) || amt <= 0) return;
+
+        const sign = isRevert ? -1 : 1;
+        const deltas = {};
+        const addDelta = (acc, val) => {
+            if (!acc) return;
+            deltas[acc] = safeMath.add(deltas[acc] || 0, val);
+        };
+
+        if (txnData.type === 'income') {
+            addDelta(txnData.account, sign * amt);
+        } else if (txnData.type === 'expense') {
+            addDelta(txnData.account, -sign * amt);
+        } else if (txnData.type === 'transfer') {
+            addDelta(txnData.account, -sign * amt);
+            addDelta(txnData.toAccount, sign * amt);
+        } else if (txnData.type === 'debt' && txnData.account && txnData.debtDirection) {
+            if (txnData.debtDirection === 'GIVEN') addDelta(txnData.account, -sign * amt);
+            else if (txnData.debtDirection === 'GOT') addDelta(txnData.account, sign * amt);
+        }
+
+        const keys = Object.keys(deltas).filter(k => deltas[k] !== 0);
+        if (keys.length === 0) return;
+
+        const increment = firebase.firestore.FieldValue.increment;
+        const accountBalancesUpdate = {};
+        keys.forEach(acc => {
+            accountBalancesUpdate[acc] = increment(deltas[acc]);
+            accountBalancesMap[acc] = safeMath.add(accountBalancesMap[acc] || 0, deltas[acc]);
+        });
+
+        try {
+            const statsRef = db.collection('users').doc(currentUser.uid).collection('system').doc('stats');
+            await statsRef.set({ accountBalances: accountBalancesUpdate }, { merge: true });
+            renderWalletCards(userAccountsList, accountBalancesMap);
+        } catch (e) {
+            console.error("Account Balance Update Warning:", e);
         }
     };
 
@@ -215,6 +330,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (data.totalExpense !== undefined) safeSetText('total-expense', data.totalExpense);
             if (data.totalLend !== undefined) safeSetText('total-owed', data.totalLend);
             if (data.totalBorrow !== undefined) safeSetText('total-i-owe', data.totalBorrow);
+            if (data.accountBalances && typeof data.accountBalances === 'object') {
+                accountBalancesMap = data.accountBalances;
+            }
             if (data.currentBalanceValue !== undefined) {
                 currentBalanceValue = data.currentBalanceValue;
                 updateBalanceDisplay();
@@ -246,7 +364,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Set Default Date to current month for filters
         const today = new Date();
         filterDate.value = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-        tDate.valueAsDate = today;
+        tDate.value = getLocalDateString(today);
 
         // Hide APK Download if in App (Capacitor)
         if (window.Capacitor && window.Capacitor.isNativePlatform()) {
@@ -436,17 +554,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 // Admin Check
-                // Admin Check
-                // Admin Check
-                console.log("Current User Email:", currentUser.email);
                 const adminEmails = ['sidr924@gmail.com'];
-                if (currentUser.email && adminEmails.includes(currentUser.email.toLowerCase())) {
-                    console.log("Admin User Detected!");
-                    const adminBtn = document.getElementById('menu-admin');
-                    if (adminBtn) adminBtn.classList.remove('hidden');
+                const adminBtn = document.getElementById('menu-admin');
+                if (adminBtn) {
+                    const isAdmin = Boolean(currentUser.email && adminEmails.includes(currentUser.email.toLowerCase()));
+                    adminBtn.classList.toggle('hidden', !isAdmin);
                 }
             } else {
                 currentUser = null;
+                localStorage.removeItem('cached_dashboard_stats');
+                const adminBtn = document.getElementById('menu-admin');
+                if (adminBtn) adminBtn.classList.add('hidden');
                 authContainer.classList.remove('hidden');
                 appContainer.classList.add('hidden');
             }
@@ -473,6 +591,23 @@ document.addEventListener('DOMContentLoaded', () => {
             const password = document.getElementById('login-password').value;
             auth.signInWithEmailAndPassword(email, password).catch(err => showToast(err.message, 'error'));
         });
+
+        // Forgot Password Logic
+        const forgotPasswordLink = document.getElementById('forgot-password-link');
+        if (forgotPasswordLink) {
+            forgotPasswordLink.addEventListener('click', async (e) => {
+                e.preventDefault();
+                const emailInput = document.getElementById('login-email');
+                const email = (emailInput ? emailInput.value.trim() : '') || prompt('পাসওয়ার্ড রিসেট লিংক পেতে আপনার ইমেইল দিন:')?.trim();
+                if (!email) return showToast('অনুগ্রহ করে আপনার ইমেইল দিন', 'error');
+                try {
+                    await auth.sendPasswordResetEmail(email);
+                    showToast('পাসওয়ার্ড রিসেট ইমেইল পাঠানো হয়েছে! ইনবক্স বা স্প্যাম চেক করুন।', 'success');
+                } catch (err) {
+                    showToast(err.message, 'error');
+                }
+            });
+        }
 
         // Signup
         signupForm.addEventListener('submit', async (e) => {
@@ -562,13 +697,43 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('menu-categories').addEventListener('click', () => categoryModal.classList.add('open'));
         document.getElementById('menu-accounts').addEventListener('click', () => accountModal.classList.add('open'));
         document.getElementById('menu-savings').addEventListener('click', () => savingsModal.classList.add('open'));
-        document.getElementById('menu-budget').addEventListener('click', () => {
+        const openBudgetModal = () => {
             budgetModal.classList.add('open');
-            // Load current budget limit
+            if (!currentUser) return;
             db.collection('users').doc(currentUser.uid).get().then(doc => {
-                if (doc.data().budgetLimit) document.getElementById('budget-limit-input').value = doc.data().budgetLimit;
-            });
-        });
+                const userData = doc.exists ? doc.data() : {};
+                const inputEl = document.getElementById('budget-limit-input');
+                if (inputEl) {
+                    inputEl.value = userData.budgetLimit || '';
+                }
+                const catContainer = document.getElementById('category-budget-inputs');
+                if (catContainer) {
+                    catContainer.innerHTML = '';
+                    const cats = userData.categories || ['খাবার', 'যাতায়াত', 'বাজার', 'বিল', 'অন্যান্য'];
+                    const existingCatBudgets = userData.categoryBudgets || {};
+                    cats.forEach(cat => {
+                        const row = document.createElement('div');
+                        row.className = 'cat-budget-input-row';
+                        const label = document.createElement('label');
+                        label.textContent = cat;
+                        const inp = document.createElement('input');
+                        inp.type = 'number';
+                        inp.min = '0';
+                        inp.placeholder = 'লিমিট (৳)';
+                        inp.dataset.category = cat;
+                        if (existingCatBudgets[cat]) inp.value = existingCatBudgets[cat];
+                        row.appendChild(label);
+                        row.appendChild(inp);
+                        catContainer.appendChild(row);
+                    });
+                }
+            }).catch(err => console.warn("Budget load warning:", err));
+        };
+        document.getElementById('menu-budget').addEventListener('click', openBudgetModal);
+        const manageWalletsBtn = document.getElementById('manage-wallets-btn');
+        if (manageWalletsBtn) {
+            manageWalletsBtn.addEventListener('click', () => accountModal.classList.add('open'));
+        }
         document.getElementById('menu-export').addEventListener('click', () => exportModal.classList.add('open'));
         document.getElementById('menu-settings').addEventListener('click', () => settingsModal.classList.add('open'));
 
@@ -636,7 +801,7 @@ document.addEventListener('DOMContentLoaded', () => {
             modeToggle.innerHTML = isDark ? '<i class="fas fa-sun"></i>' : '<i class="fas fa-moon"></i>';
         });
         profileBtn.addEventListener('click', () => settingsModal.classList.add('open'));
-        budgetCard.addEventListener('click', () => budgetModal.classList.add('open')); // Click budget card to edit
+        budgetCard.addEventListener('click', openBudgetModal); // Click budget card to edit
 
         // Search & Filter
         // Search & Filter
@@ -680,8 +845,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- RECURRING & MIGRATION ---
     const migrateRecurringTransactions = async () => {
-        // Optimization: Run only once per device
-        if (localStorage.getItem('migration_v3_4_done')) return;
+        if (!currentUser) return;
+        const migrationKey = `migration_v3_4_done_${currentUser.uid}`;
+        if (localStorage.getItem(migrationKey)) return;
 
         try {
             const userRef = db.collection('users').doc(currentUser.uid);
@@ -698,7 +864,7 @@ document.addEventListener('DOMContentLoaded', () => {
             snap2.forEach(doc => docs.set(doc.id, doc));
 
             if (docs.size === 0) {
-                localStorage.setItem('migration_v3_4_done', 'true');
+                localStorage.setItem(migrationKey, 'true');
                 return;
             }
 
@@ -733,7 +899,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 loadRecurringTemplates();
             }
 
-            localStorage.setItem('migration_v3_4_done', 'true');
+            localStorage.setItem(migrationKey, 'true');
 
         } catch (e) {
             console.error("Migration Warning:", e);
@@ -752,10 +918,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const batch = db.batch();
         let addedCount = 0;
+        let totalAddedExpense = 0;
+        const recurringAccountDeltas = {};
 
         snapshot.forEach(doc => {
             const tmpl = doc.data();
             let nextDue = tmpl.nextDueDate;
+            const parsedInitialDue = parseLocalDate(nextDue);
+            const tmplAmount = parseFloat(tmpl.amount);
+            if (!parsedInitialDue || !Number.isFinite(tmplAmount) || tmplAmount <= 0) return;
+
             let changesMade = false;
             let loopGuard = 0;
 
@@ -764,7 +936,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const newExpenseRef = userRef.collection('expenses').doc();
                 batch.set(newExpenseRef, {
                     name: tmpl.name,
-                    amount: tmpl.amount,
+                    amount: tmplAmount,
                     category: tmpl.category,
                     account: tmpl.account,
                     date: nextDue, // Use the actual due date for the record
@@ -774,10 +946,15 @@ document.addEventListener('DOMContentLoaded', () => {
                     createdAt: new Date().toISOString()
                 });
 
-                // Increment Date Logic (Robust Month addition)
-                const currentDueObj = new Date(nextDue);
-                const nextDateObj = new Date(currentDueObj);
-                nextDateObj.setMonth(nextDateObj.getMonth() + 1);
+                totalAddedExpense = safeMath.add(totalAddedExpense, tmplAmount);
+                if (tmpl.account) {
+                    recurringAccountDeltas[tmpl.account] = safeMath.add(recurringAccountDeltas[tmpl.account] || 0, -tmplAmount);
+                }
+
+                // Increment Date Logic (Robust Local Month addition)
+                const currentDueObj = parseLocalDate(nextDue);
+                if (!currentDueObj) break;
+                const nextDateObj = new Date(currentDueObj.getFullYear(), currentDueObj.getMonth() + 1, currentDueObj.getDate());
 
                 // Handle month end edges (e.g. Jan 31 -> Feb 28/29)
                 if (nextDateObj.getDate() !== currentDueObj.getDate()) {
@@ -798,6 +975,20 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         if (addedCount > 0) {
+            if (totalAddedExpense > 0) {
+                const statsRef = userRef.collection('system').doc('stats');
+                const statsPayload = {
+                    totalExpense: firebase.firestore.FieldValue.increment(totalAddedExpense)
+                };
+                const accKeys = Object.keys(recurringAccountDeltas);
+                if (accKeys.length > 0) {
+                    statsPayload.accountBalances = {};
+                    accKeys.forEach(acc => {
+                        statsPayload.accountBalances[acc] = firebase.firestore.FieldValue.increment(recurringAccountDeltas[acc]);
+                    });
+                }
+                batch.set(statsRef, statsPayload, { merge: true });
+            }
             await batch.commit();
             showToast(`${addedCount} টি বকেয়া পুনরাবৃত্ত খরচ যোগ করা হয়েছে!`, "success");
         }
@@ -822,10 +1013,10 @@ document.addEventListener('DOMContentLoaded', () => {
                         <div class="txn-card-info">
                             <div class="icon-box icon-transfer"><i class="fas fa-redo"></i></div>
                             <div class="txn-title-wrap">
-                                <h4>${data.name}</h4>
+                                <h4>${escapeHtml(data.name)}</h4>
                                 <div class="txn-meta-tags">
-                                    ${data.account ? `<span class="txn-tag account"><i class="fas fa-wallet"></i> ${data.account}</span>` : ''}
-                                    ${data.category ? `<span class="txn-tag"><i class="fas fa-tag"></i> ${data.category}</span>` : ''}
+                                    ${data.account ? `<span class="txn-tag account"><i class="fas fa-wallet"></i> ${escapeHtml(data.account)}</span>` : ''}
+                                    ${data.category ? `<span class="txn-tag"><i class="fas fa-tag"></i> ${escapeHtml(data.category)}</span>` : ''}
                                 </div>
                             </div>
                         </div>
@@ -835,7 +1026,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         </div>
                     </div>
                     <div class="txn-card-bottom-row">
-                        <span class="txn-date-label"><i class="far fa-calendar-alt"></i> পরবর্তী: ${data.nextDueDate}</span>
+                        <span class="txn-date-label"><i class="far fa-calendar-alt"></i> পরবর্তী: ${escapeHtml(data.nextDueDate)}</span>
                         <div class="txn-amount-box">
                             <span class="item-amount amount-expense">-৳${amtFormatted}</span>
                         </div>
@@ -904,15 +1095,31 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.getElementById('save-rec-edit-btn').addEventListener('click', async () => {
         const id = document.getElementById('edit-rec-id').value;
-        const newData = {
-            name: document.getElementById('edit-rec-name').value,
-            amount: parseFloat(document.getElementById('edit-rec-amount').value),
-            nextDueDate: document.getElementById('edit-rec-date').value
-        };
-        await db.collection('users').doc(currentUser.uid).collection('recurring_templates').doc(id).update(newData);
-        editRecurringModal.classList.remove('open');
-        showToast("আপডেট হয়েছে");
-        loadRecurringTemplates();
+        const name = document.getElementById('edit-rec-name').value.trim();
+        const amount = parseFloat(document.getElementById('edit-rec-amount').value);
+        const nextDueDate = document.getElementById('edit-rec-date').value;
+
+        if (!name || !Number.isFinite(amount) || amount <= 0 || !parseLocalDate(nextDueDate)) {
+            return showToast("সঠিক নাম, পরিমাণ (> ০) এবং তারিখ দিন", "error");
+        }
+
+        const btn = document.getElementById('save-rec-edit-btn');
+        if (btn) btn.disabled = true;
+        try {
+            await db.collection('users').doc(currentUser.uid).collection('recurring_templates').doc(id).update({
+                name,
+                amount,
+                nextDueDate
+            });
+            editRecurringModal.classList.remove('open');
+            showToast("আপডেট হয়েছে");
+            loadRecurringTemplates();
+        } catch (e) {
+            console.error(e);
+            showToast("আপডেট করতে সমস্যা হয়েছে", "error");
+        } finally {
+            if (btn) btn.disabled = false;
+        }
     });
 
 
@@ -988,12 +1195,12 @@ document.addEventListener('DOMContentLoaded', () => {
                         to_name: name
                     });
 
-                    statusDiv.innerHTML += `<span style="color:green">Sent (${count}/${total}): ${email}</span><br>`;
+                    statusDiv.innerHTML += `<span style="color:green">Sent (${count}/${total}): ${escapeHtml(email)}</span><br>`;
                     success++;
                     statusDiv.scrollTop = statusDiv.scrollHeight;
                 } catch (err) {
                     console.error(err);
-                    statusDiv.innerHTML += `<span style="color:red">Failed (${count}/${total}): ${email}</span><br>`;
+                    statusDiv.innerHTML += `<span style="color:red">Failed (${count}/${total}): ${escapeHtml(email)}</span><br>`;
                 }
                 // Small delay to prevent rate limits
                 await new Promise(r => setTimeout(r, 200));
@@ -1029,8 +1236,12 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const loadTransactions = async () => {
-        if (isFetching) return;
+        if (isFetching) {
+            pendingTransactionReload = true;
+            return;
+        }
         isFetching = true;
+        pendingTransactionReload = false;
 
         // UI Reset
         mainTransactionList.innerHTML = '';
@@ -1050,9 +1261,11 @@ document.addEventListener('DOMContentLoaded', () => {
             // 1. QUERY STRATEGY: Fetch by Date Range Only (or Latest)
             // We do NOT filter by Account/Type/Amount in Firestore to avoid Index Errors.
             if (filterDate.value) {
-                const dateVal = new Date(filterDate.value);
-                const start = getLocalDateString(new Date(dateVal.getFullYear(), dateVal.getMonth(), 1));
-                const end = getLocalDateString(new Date(dateVal.getFullYear(), dateVal.getMonth() + 1, 0));
+                const [yStr, mStr] = filterDate.value.split('-');
+                const y = parseInt(yStr, 10);
+                const m = parseInt(mStr, 10) - 1;
+                const start = getLocalDateString(new Date(y, m, 1));
+                const end = getLocalDateString(new Date(y, m + 1, 0));
                 query = query.where('date', '>=', start).where('date', '<=', end);
                 // We fetch ALL for the month to sort/filter accurately in JS
             } else {
@@ -1075,8 +1288,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 // Account Filter
                 if (filterAccount.value && item.account !== filterAccount.value) return false;
                 // Search Filter
-                const searchVal = searchInput.value.toLowerCase();
-                if (searchVal && !item.name.toLowerCase().includes(searchVal)) return false;
+                const searchVal = searchInput.value.trim().toLowerCase();
+                if (searchVal && !(item.name || '').toLowerCase().includes(searchVal)) return false;
                 return true;
             });
 
@@ -1088,9 +1301,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 if (sortVal === 'amount-desc') return amtB - amtA;
                 if (sortVal === 'amount-asc') return amtA - amtB;
-                if (sortVal === 'date-asc') return new Date(a.date) - new Date(b.date);
+                if (sortVal === 'date-asc') return String(a.date || '').localeCompare(String(b.date || ''));
                 // Default: date-desc
-                return new Date(b.date) - new Date(a.date);
+                return String(b.date || '').localeCompare(String(a.date || ''));
             });
 
             allTransactionsCache = filtered;
@@ -1104,6 +1317,10 @@ document.addEventListener('DOMContentLoaded', () => {
         } finally {
             isFetching = false;
             document.getElementById('next-page-btn').innerHTML = 'পরবর্তী <i class="fas fa-arrow-right"></i>';
+            if (pendingTransactionReload) {
+                pendingTransactionReload = false;
+                loadTransactions();
+            }
         }
     };
 
@@ -1287,12 +1504,14 @@ document.addEventListener('DOMContentLoaded', () => {
             if (currentHistoryViewMode === 'simplified') {
                 pageItems.forEach(item => renderSimplifiedItem(item));
             } else {
+                const sortVal = document.getElementById('filter-sort')?.value || 'date-desc';
+                const showDailySummaries = sortVal === 'date-desc' || sortVal === 'date-asc';
                 let currentGroupDate = null;
                 let dailyTotals = { totalExpense: 0, totalIncome: 0 };
 
                 pageItems.forEach((item, index) => {
-                    // When date changes, render summary for PREVIOUS date
-                    if (currentGroupDate && currentGroupDate !== item.date) {
+                    // When date changes (and list is date-sorted), render summary for PREVIOUS date
+                    if (showDailySummaries && currentGroupDate && currentGroupDate !== item.date) {
                         renderDailySummary(currentGroupDate, dailyTotals);
                         dailyTotals = { totalExpense: 0, totalIncome: 0 }; // Reset
                     }
@@ -1300,16 +1519,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     // Render current item
                     renderTransactionItem(item);
 
-                    // Accumulate totals
-                    currentGroupDate = item.date;
-                    if (item.type === 'expense') dailyTotals.totalExpense = safeMath.add(dailyTotals.totalExpense, item.amount);
-                    if (item.type === 'income') dailyTotals.totalIncome = safeMath.add(dailyTotals.totalIncome, item.amount);
+                    if (showDailySummaries) {
+                        currentGroupDate = item.date;
+                        if (item.type === 'expense') dailyTotals.totalExpense = safeMath.add(dailyTotals.totalExpense, item.amount);
+                        if (item.type === 'income') dailyTotals.totalIncome = safeMath.add(dailyTotals.totalIncome, item.amount);
 
-                    // If it's the last item on the page, or the very last item overall, render the final summary
-                    // We render it at the end of the page even if the date continues on the next page, as a "Summary for this page's view of the date"
-                    // Otherwise it gets way too complex tracking across pagination boundaries.
-                    if (index === pageItems.length - 1) {
-                        renderDailySummary(currentGroupDate, dailyTotals);
+                        if (index === pageItems.length - 1) {
+                            renderDailySummary(currentGroupDate, dailyTotals);
+                        }
                     }
                 });
             }
@@ -1381,10 +1598,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 <div class="txn-card-info">
                     <div class="icon-box ${iconClass}"><i class="fas ${icon}"></i></div>
                     <div class="txn-title-wrap">
-                        <h4>${data.name || 'লেনদেন'}</h4>
+                        <h4>${escapeHtml(data.name || 'লেনদেন')}</h4>
                         <div class="txn-meta-tags">
-                            ${accountDisplay ? `<span class="txn-tag account"><i class="fas fa-wallet"></i> ${accountDisplay}</span>` : ''}
-                            ${categoryDisplay ? `<span class="txn-tag"><i class="fas fa-tag"></i> ${categoryDisplay}</span>` : ''}
+                            ${accountDisplay ? `<span class="txn-tag account"><i class="fas fa-wallet"></i> ${escapeHtml(accountDisplay)}</span>` : ''}
+                            ${categoryDisplay ? `<span class="txn-tag"><i class="fas fa-tag"></i> ${escapeHtml(categoryDisplay)}</span>` : ''}
                         </div>
                     </div>
                 </div>
@@ -1396,7 +1613,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             <!-- Row 2: Date on Left; Rounded Amount Pill on Right (Separate Line, No Overlap) -->
             <div class="txn-card-bottom-row">
-                <span class="txn-date-label"><i class="far fa-calendar-alt"></i> ${data.date || ''}</span>
+                <span class="txn-date-label"><i class="far fa-calendar-alt"></i> ${escapeHtml(data.date || '')}</span>
                 <div class="txn-amount-box">
                     <span class="item-amount ${colorClass}">${sign}৳${formattedAmt}</span>
                 </div>
@@ -1430,14 +1647,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Stats Helper (Incremental Updates)
     const updateStats = async (amount, type, isDelete = false) => {
+        const numericAmount = parseFloat(amount);
+        if (!Number.isFinite(numericAmount) || numericAmount <= 0) return;
         const statsRef = db.collection('users').doc(currentUser.uid).collection('system').doc('stats');
         const increment = firebase.firestore.FieldValue.increment;
         // If delete, we subtract. If add, we add.
-        const val = isDelete ? -Math.abs(amount) : Math.abs(amount);
+        const val = isDelete ? -Math.abs(numericAmount) : Math.abs(numericAmount);
 
         try {
-            if (type === 'income') await statsRef.update({ totalIncome: increment(val) });
-            else if (type === 'expense') await statsRef.update({ totalExpense: increment(val) });
+            if (type === 'income') await statsRef.set({ totalIncome: increment(val) }, { merge: true });
+            else if (type === 'expense') await statsRef.set({ totalExpense: increment(val) }, { merge: true });
             // Debt is calculated live
         } catch (e) {
             console.error("Stats Update Warning:", e);
@@ -1453,12 +1672,29 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const snapshot = await userRef.collection('expenses').get();
         let income = 0, expense = 0;
+        const accBals = {};
+        const addAccBal = (acc, val) => {
+            if (!acc) return;
+            accBals[acc] = safeMath.add(accBals[acc] || 0, val);
+        };
 
         snapshot.forEach(doc => {
             const d = doc.data();
-            const amt = parseFloat(d.amount);
-            if (d.type === 'income') income = safeMath.add(income, amt);
-            else if (d.type === 'expense') expense = safeMath.add(expense, amt);
+            const amt = parseFloat(d.amount) || 0;
+            if (!Number.isFinite(amt) || amt <= 0) return;
+            if (d.type === 'income') {
+                income = safeMath.add(income, amt);
+                addAccBal(d.account, amt);
+            } else if (d.type === 'expense') {
+                expense = safeMath.add(expense, amt);
+                addAccBal(d.account, -amt);
+            } else if (d.type === 'transfer') {
+                addAccBal(d.account, -amt);
+                addAccBal(d.toAccount, amt);
+            } else if (d.type === 'debt' && d.account && d.debtDirection) {
+                if (d.debtDirection === 'GIVEN') addAccBal(d.account, -amt);
+                else if (d.debtDirection === 'GOT') addAccBal(d.account, amt);
+            }
         });
 
         const debtSnap = await userRef.collection('ledgers').get();
@@ -1469,11 +1705,13 @@ document.addEventListener('DOMContentLoaded', () => {
             else borrow = safeMath.add(borrow, Math.abs(bal));
         });
 
+        accountBalancesMap = accBals;
         await statsRef.set({
             totalIncome: income,
             totalExpense: expense,
             totalLend: lend,
             totalBorrow: borrow,
+            accountBalances: accBals,
             lastUpdated: new Date().toISOString()
         });
 
@@ -1516,12 +1754,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
             let totalIncome = 0, totalExpense = 0;
 
-            if (statsSnap.exists) {
+            if (statsSnap.exists && statsSnap.data().accountBalances !== undefined) {
                 const s = statsSnap.data();
                 totalIncome = s.totalIncome || 0;
                 totalExpense = s.totalExpense || 0;
+                accountBalancesMap = s.accountBalances || {};
             } else {
-                console.log("No stats found. Triggering calculation...");
+                console.log("No stats or accountBalances found. Triggering calculation...");
                 await recalculateStats();
                 isDashboardLoading = false;
                 return;
@@ -1570,16 +1809,18 @@ document.addEventListener('DOMContentLoaded', () => {
                     totalExpense,
                     totalLend,
                     totalBorrow,
-                    currentBalanceValue
+                    currentBalanceValue,
+                    accountBalances: accountBalancesMap
                 }));
             } catch (e) {
                 console.warn("Could not cache dashboard stats:", e);
             }
 
-            // Monthly Comparison & Budget
-            await loadComparisonAndBudget(userRef, today, monthExpense);
+            // Monthly Comparison & Budget (with category breakdown)
+            await loadComparisonAndBudget(userRef, today, monthExpense, categoryMap);
 
             renderChart(categoryMap);
+            loadSixMonthCashflow(userRef, today);
 
             let expList = [];
             snapshot.forEach(doc => { if (doc.data().type === 'expense') expList.push(doc.data()) });
@@ -1623,12 +1864,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const docSnap = await docRef.get();
             if (docSnap.exists) {
                 const oldData = docSnap.data();
+                await docRef.delete();
                 await moveToTrash('expenses', id, oldData);
                 if (oldData.type === 'income' || oldData.type === 'expense') {
                     await updateStats(oldData.amount, oldData.type, true);
                 }
+                await applyTransactionToAccountBalances(oldData, true);
 
-                await docRef.delete();
                 showToast("মুছে ফেলা হয়েছে (রিসাইকেল বিনে জমা হয়েছে)");
                 loadDashboard();
                 loadFirstPageTransactions();
@@ -1640,7 +1882,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    const loadComparisonAndBudget = async (userRef, today, monthExpense) => {
+    const loadComparisonAndBudget = async (userRef, today, monthExpense, categoryMap = {}) => {
         try {
             const lastMonthStart = getLocalDateString(new Date(today.getFullYear(), today.getMonth() - 1, 1));
             const lastMonthEnd = getLocalDateString(new Date(today.getFullYear(), today.getMonth(), 0));
@@ -1652,7 +1894,7 @@ document.addEventListener('DOMContentLoaded', () => {
             lastMonthSnap.forEach(doc => {
                 const d = doc.data();
                 if (d.type === 'expense') {
-                    lastMonthExpense += parseFloat(d.amount); // safeMath not critical for rough comparison
+                    lastMonthExpense = safeMath.add(lastMonthExpense, parseFloat(d.amount) || 0);
                 }
             });
 
@@ -1665,11 +1907,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 let color = '';
                 let icon = '';
                 if (diff > 0) {
-                    msg = `${diff}৳ বেশি (${diffPercent}%)`;
+                    msg = `${diff.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}৳ বেশি (${diffPercent}%)`;
                     color = 'text-danger';
                     icon = '<i class="fas fa-arrow-up" style="margin-right:5px;"></i>';
                 } else if (diff < 0) {
-                    msg = `${Math.abs(diff)}৳ কম (${Math.abs(diffPercent)}%)`;
+                    msg = `${Math.abs(diff).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}৳ কম (${Math.abs(diffPercent)}%)`;
                     color = 'text-success';
                     icon = '<i class="fas fa-arrow-down" style="margin-right:5px;"></i>';
                 } else {
@@ -1677,15 +1919,17 @@ document.addEventListener('DOMContentLoaded', () => {
                     color = 'text-secondary';
                     icon = '<i class="fas fa-equals" style="margin-right:5px;"></i>';
                 }
+                const lastMonthFmt = lastMonthExpense.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                const thisMonthFmt = (parseFloat(monthExpense) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
                 comparisonEl.innerHTML = `
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 12px;">
                     <div>
                         <span style="font-size:0.8rem; opacity:0.7; display:block; margin-bottom:2px;">গত মাস</span>
-                        <h4 style="margin:0; font-size:1.1rem; color:var(--light-text);">৳${lastMonthExpense}</h4>
+                        <h4 style="margin:0; font-size:1.1rem; color:var(--light-text);">৳${lastMonthFmt}</h4>
                     </div>
                     <div style="text-align:right;">
                         <span style="font-size:0.8rem; opacity:0.7; display:block; margin-bottom:2px;">এই মাস</span>
-                        <h4 style="margin:0; font-size:1.1rem; color:var(--primary-color);">৳${monthExpense}</h4>
+                        <h4 style="margin:0; font-size:1.1rem; color:var(--primary-color);">৳${thisMonthFmt}</h4>
                     </div>
                 </div>
                 <div class="comparison-details-box">
@@ -1700,33 +1944,171 @@ document.addEventListener('DOMContentLoaded', () => {
             console.error("Comparison Error:", e);
         }
 
-        // Update Budget UI
+        // Update Budget UI (Overall + Daily Safe-to-Spend + Category Budgets)
         try {
-            const settings = (await userRef.get()).data();
-            if (settings && settings.budgetLimit) {
-                const limit = parseFloat(settings.budgetLimit);
+            const userDocSnap = await userRef.get();
+            const settings = userDocSnap.exists ? userDocSnap.data() : null;
+            const limit = settings ? parseFloat(settings.budgetLimit) : 0;
+            const dailySafeEl = document.getElementById('budget-daily-safe');
+            const catProgContainer = document.getElementById('category-budgets-progress');
+
+            if (Number.isFinite(limit) && limit > 0) {
                 const actualPercent = ((monthExpense / limit) * 100).toFixed(1);
-                const cappedPercent = Math.min(100, actualPercent);
+                const cappedPercent = Math.min(100, parseFloat(actualPercent));
 
                 budgetProgressBar.style.width = cappedPercent + '%';
                 budgetStatusText.innerText = `${actualPercent}% খরচ`;
                 budgetSpentEl.innerText = monthExpense;
                 budgetLimitDisplay.innerText = limit;
 
-                if (actualPercent > 100) {
+                if (parseFloat(actualPercent) > 100) {
                     budgetProgressBar.style.backgroundColor = 'var(--danger-color)';
                     budgetAlert.classList.remove('hidden');
                 } else {
                     budgetProgressBar.style.backgroundColor = 'var(--primary-color)';
                     budgetAlert.classList.add('hidden');
                 }
+
+                // Daily Safe-to-Spend calculation
+                if (dailySafeEl) {
+                    const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+                    const daysLeft = Math.max(1, daysInMonth - today.getDate() + 1);
+                    const remaining = safeMath.sub(limit, monthExpense);
+                    dailySafeEl.classList.remove('hidden', 'warning', 'over');
+                    if (remaining >= 0) {
+                        const perDay = Math.floor(remaining / daysLeft);
+                        if (parseFloat(actualPercent) >= 80) dailySafeEl.classList.add('warning');
+                        dailySafeEl.innerHTML = `<span><i class="fas fa-shield-halved" style="margin-right:5px;"></i>দৈনিক খরচযোগ্য: ৳${perDay.toLocaleString('en-IN')}/দিন</span><span>${translateNumber(daysLeft)} দিন বাকি</span>`;
+                    } else {
+                        dailySafeEl.classList.add('over');
+                        dailySafeEl.innerHTML = `<span><i class="fas fa-exclamation-circle" style="margin-right:5px;"></i>বাজেটের চেয়ে ৳${Math.abs(remaining).toLocaleString('en-IN')} বেশি</span><span>অতিক্রান্ত</span>`;
+                    }
+                }
             } else {
+                budgetProgressBar.style.width = '0%';
                 budgetStatusText.innerText = "বাজেট সেট করা নেই";
+                budgetSpentEl.innerText = monthExpense;
+                budgetLimitDisplay.innerText = '0';
+                budgetAlert.classList.add('hidden');
+                if (dailySafeEl) dailySafeEl.classList.add('hidden');
+            }
+
+            // Render Category-Wise Budgets
+            if (catProgContainer) {
+                catProgContainer.innerHTML = '';
+                const catBudgets = (settings && settings.categoryBudgets) ? settings.categoryBudgets : {};
+                Object.entries(catBudgets).forEach(([cat, rawLimit]) => {
+                    const cLimit = parseFloat(rawLimit);
+                    if (!Number.isFinite(cLimit) || cLimit <= 0) return;
+                    const spent = parseFloat(categoryMap[cat] || 0) || 0;
+                    const pct = (spent / cLimit) * 100;
+                    const fillClass = pct > 100 ? 'danger' : (pct >= 80 ? 'warn' : '');
+                    const row = document.createElement('div');
+                    row.className = 'cat-budget-row';
+                    row.innerHTML = `
+                        <div class="cat-budget-meta">
+                            <strong>${escapeHtml(cat)}</strong>
+                            <span>৳${spent.toLocaleString('en-IN')} / ৳${cLimit.toLocaleString('en-IN')} (${pct.toFixed(0)}%)</span>
+                        </div>
+                        <div class="cat-budget-bar-bg">
+                            <div class="cat-budget-bar-fill ${fillClass}" style="width: ${Math.min(100, pct)}%;"></div>
+                        </div>
+                    `;
+                    catProgContainer.appendChild(row);
+                });
             }
         } catch (e) {
             console.error("Budget Error:", e);
         }
 
+    };
+
+    // --- 6-MONTH CASHFLOW TREND CHART ---
+    const loadSixMonthCashflow = async (userRef, today) => {
+        const canvas = document.getElementById('cashflow-chart');
+        if (!canvas || typeof Chart === 'undefined') return;
+
+        try {
+            const months = [];
+            const monthNamesBn = ['জানু', 'ফেব্রু', 'মার্চ', 'এপ্রিল', 'মে', 'জুন', 'জুলাই', 'আগস্ট', 'সেপ্টে', 'অক্টো', 'নভে', 'ডিসে'];
+            for (let i = 5; i >= 0; i--) {
+                const d = new Date(today.getFullYear(), today.getMonth() - i, 1);
+                const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+                months.push({ key, label: monthNamesBn[d.getMonth()], income: 0, expense: 0 });
+            }
+
+            const startStr = `${months[0].key}-01`;
+            const endStr = getLocalDateString(new Date(today.getFullYear(), today.getMonth() + 1, 0));
+
+            const snap = await userRef.collection('expenses')
+                .where('date', '>=', startStr)
+                .where('date', '<=', endStr)
+                .get();
+
+            const bucketMap = new Map(months.map(m => [m.key, m]));
+            snap.forEach(doc => {
+                const d = doc.data();
+                if (!d.date || typeof d.date !== 'string') return;
+                const ym = d.date.slice(0, 7);
+                const bucket = bucketMap.get(ym);
+                if (!bucket) return;
+                const amt = parseFloat(d.amount) || 0;
+                if (d.type === 'income') bucket.income = safeMath.add(bucket.income, amt);
+                else if (d.type === 'expense') bucket.expense = safeMath.add(bucket.expense, amt);
+            });
+
+            if (cashflowChartInstance) cashflowChartInstance.destroy();
+            const isDark = document.body.classList.contains('dark-mode');
+            const tickColor = isDark ? '#94a3b8' : '#64748b';
+            const gridColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.06)';
+
+            cashflowChartInstance = new Chart(canvas.getContext('2d'), {
+                type: 'bar',
+                data: {
+                    labels: months.map(m => m.label),
+                    datasets: [
+                        {
+                            label: 'আয়',
+                            data: months.map(m => m.income),
+                            backgroundColor: '#10b981',
+                            borderRadius: 6,
+                            maxBarThickness: 18
+                        },
+                        {
+                            label: 'খরচ',
+                            data: months.map(m => m.expense),
+                            backgroundColor: '#f43f5e',
+                            borderRadius: 6,
+                            maxBarThickness: 18
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            position: 'top',
+                            align: 'end',
+                            labels: { boxWidth: 10, color: tickColor, font: { size: 11 } }
+                        }
+                    },
+                    scales: {
+                        x: { grid: { display: false }, ticks: { color: tickColor } },
+                        y: {
+                            beginAtZero: true,
+                            grid: { color: gridColor },
+                            ticks: {
+                                color: tickColor,
+                                callback: (v) => v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v
+                            }
+                        }
+                    }
+                }
+            });
+        } catch (e) {
+            console.warn("Cashflow chart warning:", e);
+        }
     };
 
     // --- HOME SAVINGS ---
@@ -1743,8 +2125,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const div = document.createElement('div');
             div.className = 'saving-card-mini';
             div.innerHTML = `
-                <h4>${data.name}</h4>
-                <p>🎯 ৳${data.target}</p>
+                <h4>${escapeHtml(data.name)}</h4>
+                <p>🎯 ৳${escapeHtml(data.target)}</p>
             `;
             list.appendChild(div);
         });
@@ -1772,16 +2154,16 @@ document.addEventListener('DOMContentLoaded', () => {
         let start, end;
 
         if (period === 'this-month') {
-            start = new Date(today.getFullYear(), today.getMonth(), 1);
-            end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+            start = getLocalDateString(new Date(today.getFullYear(), today.getMonth(), 1));
+            end = getLocalDateString(new Date(today.getFullYear(), today.getMonth() + 1, 0));
         } else if (period === 'last-month') {
-            start = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-            end = new Date(today.getFullYear(), today.getMonth(), 0);
+            start = getLocalDateString(new Date(today.getFullYear(), today.getMonth() - 1, 1));
+            end = getLocalDateString(new Date(today.getFullYear(), today.getMonth(), 0));
         } else if (period === 'custom') {
             const s = document.getElementById('export-start-date').value;
             const e = document.getElementById('export-end-date').value;
-            if (s) start = new Date(s);
-            if (e) end = new Date(e);
+            if (s) start = s;
+            if (e) end = e;
         }
         // 'all' returns undefined start/end which means fetch all
         return { start, end };
@@ -1795,10 +2177,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
         let query = db.collection('users').doc(currentUser.uid).collection('expenses');
 
-        // Date Filter
-        if (start && end) {
-            query = query.where('date', '>=', start.toISOString().slice(0, 10))
-                .where('date', '<=', end.toISOString().slice(0, 10));
+        // Date Filter (supports both full and partial custom ranges)
+        if (start) {
+            query = query.where('date', '>=', start);
+        }
+        if (end) {
+            query = query.where('date', '<=', end);
         }
 
         // Fetch
@@ -1811,6 +2195,8 @@ document.addEventListener('DOMContentLoaded', () => {
             if (t.type === 'income' && !incIncome) return;
             if (t.type === 'expense' && !incExpense) return;
             if (t.type === 'debt' && !incDebt) return;
+            if (t.type === 'transfer' && !incIncome && !incExpense) return;
+            if (t.type === 'migrated_recurring') return;
 
             data.push(t);
         });
@@ -1833,7 +2219,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Windows forbidden: < > : " / \ | ? *
         userName = userName.replace(/[<>:"/\\|?*]+/g, '_').trim();
 
-        const dateStr = new Date().toISOString().slice(0, 10);
+        const dateStr = getLocalDateString(new Date());
         return `${userName}_AmarHishab_Report_${dateStr}.${ext}`;
     };
 
@@ -1940,23 +2326,29 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const amtFormatted = `৳${amt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
             let typeBadge = '';
+            let amountStyle = 'color:#dc2626;';
             if (t.type === 'income') {
                 typeBadge = '<span style="color:#059669; font-weight:600; background:rgba(5,150,105,0.1); padding:2px 8px; border-radius:4px;">আয়</span>';
+                amountStyle = 'color:#059669;';
             } else if (t.type === 'expense') {
                 typeBadge = '<span style="color:#dc2626; font-weight:600; background:rgba(220,38,38,0.1); padding:2px 8px; border-radius:4px;">খরচ</span>';
+            } else if (t.type === 'transfer') {
+                typeBadge = '<span style="color:#7c3aed; font-weight:600; background:rgba(124,58,237,0.1); padding:2px 8px; border-radius:4px;">স্থানান্তর</span>';
+                amountStyle = 'color:#7c3aed;';
             } else {
                 typeBadge = '<span style="color:#2563eb; font-weight:600; background:rgba(37,99,235,0.1); padding:2px 8px; border-radius:4px;">দেনা/পাওনা</span>';
+                amountStyle = 'color:#2563eb;';
             }
 
             rows += `
                 <tr style="border-bottom: 1px solid #e5e7eb;">
                     <td style="padding: 10px; text-align: center; color: #6b7280;">${sl++}</td>
-                    <td style="padding: 10px; font-weight: 500;">${t.date || ''}</td>
-                    <td style="padding: 10px; font-weight: 500;">${t.name || ''}</td>
+                    <td style="padding: 10px; font-weight: 500;">${escapeHtml(t.date || '')}</td>
+                    <td style="padding: 10px; font-weight: 500;">${escapeHtml(t.name || '')}</td>
                     <td style="padding: 10px;">${typeBadge}</td>
-                    <td style="padding: 10px; text-align: right; font-weight: 600; ${t.type === 'income' ? 'color:#059669;' : 'color:#dc2626;'}">${amtFormatted}</td>
-                    <td style="padding: 10px;">${t.account || ''}</td>
-                    <td style="padding: 10px; color: #6b7280;">${t.category || '-'}</td>
+                    <td style="padding: 10px; text-align: right; font-weight: 600; ${amountStyle}">${amtFormatted}</td>
+                    <td style="padding: 10px;">${escapeHtml(t.account || '')}</td>
+                    <td style="padding: 10px; color: #6b7280;">${escapeHtml(t.category || '-')}</td>
                 </tr>
             `;
         });
@@ -2188,7 +2580,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // 1. Populate Manage List (Modal)
             if (manageList) {
                 const li = document.createElement('li');
-                li.innerHTML = `${data.name} - 🎯 ৳${data.target} <button style="color:red;border:none;background:none;float:right" onclick="deleteSavings('${doc.id}')"><i class="fas fa-trash"></i></button>`;
+                li.innerHTML = `${escapeHtml(data.name)} - 🎯 ৳${escapeHtml(data.target)} <button style="color:red;border:none;background:none;float:right" onclick="deleteSavings('${escapeHtml(doc.id)}')"><i class="fas fa-trash"></i></button>`;
                 manageList.appendChild(li);
             }
 
@@ -2198,18 +2590,25 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     document.getElementById('add-goal-btn').addEventListener('click', async () => {
-        const name = document.getElementById('new-goal-name').value;
-        const target = document.getElementById('new-goal-target').value;
-        if (!name || !target) return;
-        await db.collection('users').doc(currentUser.uid).collection('savings').add({
-            name, target, createdAt: new Date()
-        });
-        document.getElementById('new-goal-name').value = '';
-        document.getElementById('new-goal-name').value = '';
-        loadSavingsGoals(); // Refresh manage list
-        loadHomeSavings();  // Refresh dashboard list
+        const name = document.getElementById('new-goal-name').value.trim();
+        const target = parseFloat(document.getElementById('new-goal-target').value);
+        if (!name || !Number.isFinite(target) || target <= 0) {
+            return showToast("সঠিক নাম এবং টার্গেট পরিমাণ (> ০) দিন", "error");
+        }
+        try {
+            await db.collection('users').doc(currentUser.uid).collection('savings').add({
+                name, target, createdAt: new Date()
+            });
+            document.getElementById('new-goal-name').value = '';
+            document.getElementById('new-goal-target').value = '';
+            loadSavingsGoals(); // Refresh manage list
+            loadHomeSavings();  // Refresh dashboard list
 
-        showToast("সেভিংস গোল যোগ হয়েছে");
+            showToast("সেভিংস গোল যোগ হয়েছে");
+        } catch (e) {
+            console.error(e);
+            showToast("সেভিংস গোল যোগ করতে সমস্যা হয়েছে", "error");
+        }
     });
 
     window.deleteSavings = async (id, evt) => {
@@ -2229,12 +2628,31 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- BUDGET LOGIC ---
     document.getElementById('save-budget-btn').addEventListener('click', async () => {
-        const limit = document.getElementById('budget-limit-input').value;
-        if (!limit) return;
-        await db.collection('users').doc(currentUser.uid).update({ budgetLimit: limit });
-        budgetModal.classList.remove('open');
-        showToast("বাজেট সেট করা হয়েছে");
-        loadDashboard();
+        const rawLimit = document.getElementById('budget-limit-input').value;
+        const limit = parseFloat(rawLimit);
+        const categoryBudgets = {};
+        document.querySelectorAll('#category-budget-inputs input[data-category]').forEach(inp => {
+            const val = parseFloat(inp.value);
+            if (Number.isFinite(val) && val > 0) {
+                categoryBudgets[inp.dataset.category] = val;
+            }
+        });
+
+        const hasCatBudgets = Object.keys(categoryBudgets).length > 0;
+        if ((!Number.isFinite(limit) || limit <= 0) && !hasCatBudgets) {
+            return showToast("সঠিক বাজেট লিমিট (> ০) দিন", "error");
+        }
+        try {
+            const payload = { categoryBudgets };
+            if (Number.isFinite(limit) && limit > 0) payload.budgetLimit = limit;
+            await db.collection('users').doc(currentUser.uid).set(payload, { merge: true });
+            budgetModal.classList.remove('open');
+            showToast("বাজেট সেট করা হয়েছে");
+            loadDashboard();
+        } catch (e) {
+            console.error(e);
+            showToast("বাজেট সেভ করতে সমস্যা হয়েছে", "error");
+        }
     });
 
     // --- CHART, MODALS (Standard Logic) ---
@@ -2259,7 +2677,7 @@ document.addEventListener('DOMContentLoaded', () => {
         list.forEach(item => {
             const li = document.createElement('li');
             const amtFormatted = (parseFloat(item.amount) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-            li.innerHTML = `<div class="list-item-left"><div class="icon-box icon-expense"><i class="fas fa-arrow-up"></i></div><div class="item-details"><h4>${item.name}</h4><p><i class="far fa-calendar-alt"></i> ${item.date}${item.category ? ` • ${item.category}` : ''}</p></div></div><div class="item-amount amount-expense">-৳${amtFormatted}</div>`;
+            li.innerHTML = `<div class="list-item-left"><div class="icon-box icon-expense"><i class="fas fa-arrow-up"></i></div><div class="item-details"><h4>${escapeHtml(item.name)}</h4><p><i class="far fa-calendar-alt"></i> ${escapeHtml(item.date)}${item.category ? ` • ${escapeHtml(item.category)}` : ''}</p></div></div><div class="item-amount amount-expense">-৳${amtFormatted}</div>`;
             topExpenseList.appendChild(li);
         });
     };
@@ -2305,10 +2723,23 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         };
 
+        const resetDebtOptionalInputs = () => {
+            if (tDebtPhone) tDebtPhone.value = '';
+            if (tDebtWhatsapp) tDebtWhatsapp.value = '';
+            if (tDebtEmail) tDebtEmail.value = '';
+            if (tDebtDueDate) tDebtDueDate.value = '';
+            if (tDebtSameAsPhone) tDebtSameAsPhone.checked = false;
+            const syncToggle = document.getElementById('t-debt-sync-wallet');
+            if (syncToggle) syncToggle.checked = false;
+            if (debtOptionalContactInputs) debtOptionalContactInputs.classList.add('hidden');
+        };
+
         window.openQuickAdd = (type) => {
             addModal.classList.add('open');
             tName.value = '';
             tAmount.value = '';
+            tDate.value = getLocalDateString(new Date());
+            resetDebtOptionalInputs();
             typeBtns.forEach(b => {
                 const isMatch = b.getAttribute('data-type') === type;
                 b.classList.toggle('active', isMatch);
@@ -2330,6 +2761,8 @@ document.addEventListener('DOMContentLoaded', () => {
             addModal.classList.add('open');
             tName.value = '';
             tAmount.value = '';
+            tDate.value = getLocalDateString(new Date());
+            resetDebtOptionalInputs();
             updateSuggestions(currentType);
             handleTypeChange(currentType);
         });
@@ -2346,7 +2779,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // SAVE TRANSACTION (Unified)
         saveTransactionBtn.addEventListener('click', async () => {
             const name = tName.value.trim(); const amount = parseFloat(tAmount.value); const date = tDate.value;
-            if (!amount || !date) return showToast("পরিমাণ এবং তারিখ দিন", "error");
+            if (!Number.isFinite(amount) || amount <= 0 || !date) return showToast("সঠিক পরিমাণ (> ০) এবং তারিখ দিন", "error");
             if (currentType !== 'transfer' && !name) return showToast("বিবরণ / নাম দিন", "error");
 
             saveTransactionBtn.disabled = true; saveTransactionBtn.textContent = "সেভ হচ্ছে...";
@@ -2359,9 +2792,17 @@ document.addEventListener('DOMContentLoaded', () => {
                     });
                     showToast("রিকারিং খরচ সেট করা হয়েছে!", "success"); loadRecurringTemplates();
                 } else if (currentType === 'debt') {
+                    const syncWalletEl = document.getElementById('t-debt-sync-wallet');
+                    const syncWallet = Boolean(syncWalletEl && syncWalletEl.checked);
+                    const syncAccount = tAccount.value;
+                    if (syncWallet && !syncAccount) {
+                        return showToast("ওয়ালেট সিঙ্কের জন্য উপরে একটি একাউন্ট সিলেক্ট করুন", "error");
+                    }
+
                     const ledgerRef = userRef.collection('ledgers');
                     const snap = await ledgerRef.where('personName', '==', name).get();
                     const debtVal = tDebtType.value === 'lend' ? amount : -amount;
+                    const debtDir = tDebtType.value === 'lend' ? 'GIVEN' : 'GOT';
                     const phone = tDebtPhone ? tDebtPhone.value.trim() : '';
                     const whatsapp = tDebtWhatsapp ? tDebtWhatsapp.value.trim() : '';
                     const email = tDebtEmail ? tDebtEmail.value.trim() : '';
@@ -2387,7 +2828,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         targetEmail = email || existingData.email || '';
 
                         await doc.ref.update(updatePayload);
-                        await doc.ref.collection('history').add({ amount: amount, type: tDebtType.value === 'lend' ? 'GIVEN' : 'GOT', date: date, createdAt: new Date().toISOString() });
+                        await doc.ref.collection('history').add({ amount: amount, type: debtDir, date: date, createdAt: new Date().toISOString() });
                     } else {
                         const createPayload = { personName: name, netBalance: debtVal, lastUpdated: date };
                         if (phone) createPayload.phone = phone;
@@ -2396,17 +2837,36 @@ document.addEventListener('DOMContentLoaded', () => {
                         if (dueDate) createPayload.dueDate = dueDate;
 
                         const newRef = await ledgerRef.add(createPayload);
-                        await newRef.collection('history').add({ amount: amount, type: tDebtType.value === 'lend' ? 'GIVEN' : 'GOT', date: date, createdAt: new Date().toISOString() });
+                        await newRef.collection('history').add({ amount: amount, type: debtDir, date: date, createdAt: new Date().toISOString() });
                     }
+
+                    if (syncWallet && syncAccount) {
+                        const syncTxn = {
+                            name: `${debtDir === 'GIVEN' ? 'ধার দিলাম' : 'ধার নিলাম'}: ${name}`,
+                            amount: amount,
+                            date: date,
+                            account: syncAccount,
+                            type: 'debt',
+                            debtDirection: debtDir,
+                            category: 'দেনা-পাওনা',
+                            createdAt: new Date().toISOString()
+                        };
+                        await userRef.collection('expenses').add(syncTxn);
+                        await applyTransactionToAccountBalances(syncTxn, false);
+                        loadDashboard();
+                        loadFirstPageTransactions();
+                    }
+
                     showToast("দেনা-পাওনা আপডেট হয়েছে", "success");
                     loadDebts();
+                    resetDebtOptionalInputs();
                     addModal.classList.remove('open');
 
                     // Trigger Post-Save Notification Action Sheet
                     openNotifyActionSheet({
                         personName: name,
                         amount: amount,
-                        type: tDebtType.value === 'lend' ? 'GIVEN' : 'GOT',
+                        type: debtDir,
                         date: date,
                         netBalance: finalNetBal,
                         dueDate: dueDate,
@@ -2420,7 +2880,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (!fromAccount || !toAccount) return showToast("উৎস এবং গন্তব্য একাউন্ট দুটিই দিন", "error");
                     if (fromAccount === toAccount) return showToast("উৎস ও গন্তব্য একই একাউন্ট হতে পারে না", "error");
 
-                    await userRef.collection('expenses').add({
+                    const transferTxn = {
                         name: name || `স্থানান্তর: ${fromAccount} ➔ ${toAccount}`,
                         amount: amount,
                         date: date,
@@ -2429,16 +2889,20 @@ document.addEventListener('DOMContentLoaded', () => {
                         type: 'transfer',
                         category: 'স্থানান্তর',
                         createdAt: new Date().toISOString()
-                    });
+                    };
+                    await userRef.collection('expenses').add(transferTxn);
+                    await applyTransactionToAccountBalances(transferTxn, false);
                     showToast("টাকা স্থানান্তর সফল!", "success");
                     loadDashboard(); loadFirstPageTransactions();
                 } else {
-                    await userRef.collection('expenses').add({
+                    const newTxn = {
                         name, amount, date, account: tAccount.value, type: currentType,
                         category: currentType === 'expense' ? tCategory.value : null, createdAt: new Date().toISOString()
-                    });
+                    };
+                    await userRef.collection('expenses').add(newTxn);
                     showToast("লেনদেন সফল!", "success");
                     await updateStats(amount, currentType);
+                    await applyTransactionToAccountBalances(newTxn, false);
                     loadDashboard(); loadFirstPageTransactions();
                 }
                 addModal.classList.remove('open');
@@ -2450,58 +2914,91 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('add-cat-btn').addEventListener('click', async () => {
             const name = document.getElementById('new-cat-name').value.trim();
             if (!name) return;
-            await db.collection('users').doc(currentUser.uid).update({ categories: firebase.firestore.FieldValue.arrayUnion(name) });
-            document.getElementById('new-cat-name').value = ''; showToast("ক্যাটাগরি যোগ হয়েছে"); loadUserSettings();
+            try {
+                await db.collection('users').doc(currentUser.uid).set({ categories: firebase.firestore.FieldValue.arrayUnion(name) }, { merge: true });
+                document.getElementById('new-cat-name').value = ''; showToast("ক্যাটাগরি যোগ হয়েছে"); loadUserSettings();
+            } catch (e) { console.error(e); showToast("ক্যাটাগরি যোগ করতে সমস্যা হয়েছে", "error"); }
         });
         document.getElementById('add-acc-btn').addEventListener('click', async () => {
             const name = document.getElementById('new-acc-name').value.trim();
             if (!name) return;
-            await db.collection('users').doc(currentUser.uid).update({ accounts: firebase.firestore.FieldValue.arrayUnion(name) });
-            document.getElementById('new-acc-name').value = ''; showToast("একাউন্ট যোগ হয়েছে"); loadUserSettings();
+            try {
+                await db.collection('users').doc(currentUser.uid).set({ accounts: firebase.firestore.FieldValue.arrayUnion(name) }, { merge: true });
+                document.getElementById('new-acc-name').value = ''; showToast("একাউন্ট যোগ হয়েছে"); loadUserSettings();
+            } catch (e) { console.error(e); showToast("একাউন্ট যোগ করতে সমস্যা হয়েছে", "error"); }
         });
         document.getElementById('save-edit-btn').addEventListener('click', async () => {
+            const saveEditBtn = document.getElementById('save-edit-btn');
             const id = document.getElementById('edit-id').value;
-            const newData = {
-                name: document.getElementById('edit-name').value, amount: parseFloat(document.getElementById('edit-amount').value),
-                date: document.getElementById('edit-date').value, account: document.getElementById('edit-account').value,
-                category: document.getElementById('edit-category').value
-            };
+            const editName = document.getElementById('edit-name').value.trim();
+            const editAmount = parseFloat(document.getElementById('edit-amount').value);
+            const editDate = document.getElementById('edit-date').value;
+            const editAccount = document.getElementById('edit-account').value;
+            const editCategory = document.getElementById('edit-category').value;
 
-            const docRef = db.collection('users').doc(currentUser.uid).collection('expenses').doc(id);
-            const docSnap = await docRef.get();
-            if (docSnap.exists) {
-                const oldData = docSnap.data();
-                // 1. Revert Old Stats
-                await updateStats(oldData.amount, oldData.type, true);
+            if (!editName || !Number.isFinite(editAmount) || editAmount <= 0 || !editDate) {
+                return showToast("সঠিক নাম, পরিমাণ (> ০) এবং তারিখ দিন", "error");
+            }
 
-                await docRef.update(newData);
+            if (saveEditBtn) saveEditBtn.disabled = true;
+            try {
+                const docRef = db.collection('users').doc(currentUser.uid).collection('expenses').doc(id);
+                const docSnap = await docRef.get();
+                if (docSnap.exists) {
+                    const oldData = docSnap.data();
+                    const newData = {
+                        name: editName,
+                        amount: editAmount,
+                        date: editDate,
+                        account: editAccount
+                    };
+                    if (oldData.type === 'expense') {
+                        newData.category = editCategory;
+                    }
 
-                // 2. Apply New Stats
-                // Note: Type remains same as oldData unless changed (not in UI yet)
-                await updateStats(newData.amount, oldData.type, false);
+                    await docRef.update(newData);
 
-                editModal.classList.remove('open'); showToast("আপডেট হয়েছে");
-                loadDashboard(); loadFirstPageTransactions();
+                    if (oldData.type === 'income' || oldData.type === 'expense') {
+                        await updateStats(oldData.amount, oldData.type, true);
+                        await updateStats(newData.amount, oldData.type, false);
+                    }
+                    await applyTransactionToAccountBalances(oldData, true);
+                    await applyTransactionToAccountBalances({ ...oldData, ...newData }, false);
+
+                    editModal.classList.remove('open'); showToast("আপডেট হয়েছে");
+                    loadDashboard(); loadFirstPageTransactions();
+                }
+            } catch (e) {
+                console.error(e);
+                showToast("আপডেট করতে সমস্যা হয়েছে", "error");
+            } finally {
+                if (saveEditBtn) saveEditBtn.disabled = false;
             }
         });
         document.getElementById('delete-transaction-btn').addEventListener('click', async () => {
             const id = document.getElementById('edit-id').value;
             if (confirm("আপনি কি নিশ্চিত? এটি রিসাইকেল বিনে জমা থাকবে এবং ৩০ দিন পর্যন্ত রিস্টোর করা যাবে।")) {
-                const docRef = db.collection('users').doc(currentUser.uid).collection('expenses').doc(id);
-                const docSnap = await docRef.get();
-                if (docSnap.exists) {
-                    const oldData = docSnap.data();
-                    await moveToTrash('expenses', id, oldData);
-                    if (oldData.type === 'income' || oldData.type === 'expense') {
-                        await updateStats(oldData.amount, oldData.type, true); // Delete stats
-                    }
+                try {
+                    const docRef = db.collection('users').doc(currentUser.uid).collection('expenses').doc(id);
+                    const docSnap = await docRef.get();
+                    if (docSnap.exists) {
+                        const oldData = docSnap.data();
+                        await docRef.delete();
+                        await moveToTrash('expenses', id, oldData);
+                        if (oldData.type === 'income' || oldData.type === 'expense') {
+                            await updateStats(oldData.amount, oldData.type, true); // Delete stats
+                        }
+                        await applyTransactionToAccountBalances(oldData, true);
 
-                    await docRef.delete();
-                    editModal.classList.remove('open');
-                    showToast("মুছে ফেলা হয়েছে (রিসাইকেল বিনে জমা হয়েছে)");
-                    loadDashboard();
-                    loadFirstPageTransactions();
-                    updateTrashBadge();
+                        editModal.classList.remove('open');
+                        showToast("মুছে ফেলা হয়েছে (রিসাইকেল বিনে জমা হয়েছে)");
+                        loadDashboard();
+                        loadFirstPageTransactions();
+                        updateTrashBadge();
+                    }
+                } catch (e) {
+                    console.error(e);
+                    showToast("মুছতে সমস্যা হয়েছে", "error");
                 }
             }
         });
@@ -2510,17 +3007,30 @@ document.addEventListener('DOMContentLoaded', () => {
     const openEditModal = async (data) => {
         if (data.type === 'debt') return;
         document.getElementById('edit-id').value = data.id;
-        document.getElementById('edit-name').value = data.name;
-        document.getElementById('edit-amount').value = data.amount;
-        document.getElementById('edit-date').value = data.date;
+        document.getElementById('edit-name').value = data.name || '';
+        document.getElementById('edit-amount').value = data.amount || '';
+        document.getElementById('edit-date').value = data.date || '';
         const userDoc = await db.collection('users').doc(currentUser.uid).get();
-        const cats = userDoc.data().categories || [];
-        const accs = userDoc.data().accounts || [];
+        const userData = userDoc.exists ? userDoc.data() : {};
+        const cats = userData.categories || ['খাবার', 'যাতায়াত', 'বাজার', 'বিল', 'অন্যান্য'];
+        const accs = userData.accounts || ['নগদ', 'বিকাশ', 'ব্যাংক'];
         const catSel = document.getElementById('edit-category');
         const accSel = document.getElementById('edit-account');
         catSel.innerHTML = ''; accSel.innerHTML = '';
-        cats.forEach(c => catSel.innerHTML += `<option value="${c}" ${c === data.category ? 'selected' : ''}>${c}</option>`);
-        accs.forEach(a => accSel.innerHTML += `<option value="${a}" ${a === data.account ? 'selected' : ''}>${a}</option>`);
+        cats.forEach(c => {
+            const opt = document.createElement('option');
+            opt.value = c;
+            opt.textContent = c;
+            if (c === data.category) opt.selected = true;
+            catSel.appendChild(opt);
+        });
+        accs.forEach(a => {
+            const opt = document.createElement('option');
+            opt.value = a;
+            opt.textContent = a;
+            if (a === data.account) opt.selected = true;
+            accSel.appendChild(opt);
+        });
         editModal.classList.add('open');
     };
 
@@ -2581,7 +3091,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div class="debt-card-person-info">
                         <div class="icon-box icon-debt"><i class="fas fa-handshake"></i></div>
                         <div class="debt-card-name-wrap">
-                            <h4 class="debt-card-name">${d.personName || 'নামহীন'}</h4>
+                            <h4 class="debt-card-name">${escapeHtml(d.personName || 'নামহীন')}</h4>
                             ${phoneIcon ? `<span class="debt-phone-indicator">${phoneIcon}</span>` : ''}
                         </div>
                     </div>
@@ -2755,8 +3265,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // Reset Inputs
             if (newAmountEl) newAmountEl.value = '';
             if (newDateEl) {
-                const today = new Date();
-                newDateEl.value = today.toISOString().split('T')[0];
+                newDateEl.value = getLocalDateString(new Date());
             }
 
             // Load History
@@ -2870,6 +3379,13 @@ document.addEventListener('DOMContentLoaded', () => {
     // Button Listeners for Debt Details
     const btnGive = document.getElementById('btn-give-money');
     const btnGet = document.getElementById('btn-get-money');
+    const debtDetailSyncWallet = document.getElementById('debt-detail-sync-wallet');
+    const debtDetailSyncAccount = document.getElementById('debt-detail-sync-account');
+    if (debtDetailSyncWallet && debtDetailSyncAccount) {
+        debtDetailSyncWallet.addEventListener('change', () => {
+            debtDetailSyncAccount.classList.toggle('hidden', !debtDetailSyncWallet.checked);
+        });
+    }
     if (btnGive) btnGive.addEventListener('click', () => window.handleDebtTransaction('GIVEN'));
     if (btnGet) btnGet.addEventListener('click', () => window.handleDebtTransaction('GOT'));
 
@@ -2877,8 +3393,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const id = document.getElementById('current-ledger-id').value;
         const amount = parseFloat(document.getElementById('debt-new-amount').value);
         const date = document.getElementById('debt-new-date').value;
+        const syncWallet = Boolean(debtDetailSyncWallet && debtDetailSyncWallet.checked);
+        const syncAccount = debtDetailSyncAccount ? debtDetailSyncAccount.value : '';
 
-        if (!amount || !date) return showToast("পরিমাণ এবং তারিখ দিন", "error");
+        if (!id || !Number.isFinite(amount) || amount <= 0 || !date) return showToast("সঠিক পরিমাণ (> ০) এবং তারিখ দিন", "error");
+        if (syncWallet && !syncAccount) return showToast("ওয়ালেট সিঙ্কের জন্য একাউন্ট সিলেক্ট করুন", "error");
 
         const btn = type === 'GIVEN' ? document.getElementById('btn-give-money') : document.getElementById('btn-get-money');
         if (btn) {
@@ -2891,6 +3410,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             await db.runTransaction(async (t) => {
                 const doc = await t.get(ledgerRef);
+                if (!doc.exists) throw new Error("এই কাস্টমারের খাতা পাওয়া যায়নি");
                 const currentBal = doc.data().netBalance || 0;
                 let change = 0;
 
@@ -2917,7 +3437,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // Refresh UI
             const updatedDoc = await ledgerRef.get();
+            if (!updatedDoc.exists) return;
             const updatedData = updatedDoc.data();
+
+            if (syncWallet && syncAccount) {
+                const syncTxn = {
+                    name: `${type === 'GIVEN' ? 'টাকা দিলাম' : 'টাকা পেলাম'}: ${updatedData.personName || 'গ্রাহক'}`,
+                    amount: amount,
+                    date: date,
+                    account: syncAccount,
+                    type: 'debt',
+                    debtDirection: type,
+                    category: 'দেনা-পাওনা',
+                    createdAt: new Date().toISOString()
+                };
+                await db.collection('users').doc(currentUser.uid).collection('expenses').add(syncTxn);
+                await applyTransactionToAccountBalances(syncTxn, false);
+                loadDashboard();
+                loadFirstPageTransactions();
+            }
+
             currentActiveDebtContact = { id: id, ...updatedData };
             renderDebtContactBadges(currentActiveDebtContact);
             window.updateDebtUI(updatedData.netBalance);
@@ -3000,27 +3539,78 @@ document.addEventListener('DOMContentLoaded', () => {
             welcomeNameEl.innerText = displayName;
         }
 
+        userAccountsList = accounts;
+        renderWalletCards(userAccountsList, accountBalancesMap);
+
+        const debtSyncAccSelect = document.getElementById('debt-detail-sync-account');
+        if (debtSyncAccSelect) {
+            debtSyncAccSelect.innerHTML = '<option value="" disabled selected>একাউন্ট বাছুন</option>';
+            accounts.forEach(a => {
+                const opt = document.createElement('option');
+                opt.value = a;
+                opt.textContent = a;
+                debtSyncAccSelect.appendChild(opt);
+            });
+        }
+
         const accSelect = document.getElementById('t-account');
         const catSelect = document.getElementById('t-category');
 
-        accSelect.innerHTML = '<option disabled selected>একাউন্ট</option>';
-        accounts.forEach(a => accSelect.innerHTML += `<option value="${a}">${a}</option>`);
+        accSelect.innerHTML = '<option value="" disabled selected>একাউন্ট</option>';
+        accounts.forEach(a => {
+            const opt = document.createElement('option');
+            opt.value = a;
+            opt.textContent = a;
+            accSelect.appendChild(opt);
+        });
 
-        catSelect.innerHTML = '<option disabled selected>ক্যাটাগরি</option>';
-        categories.forEach(c => catSelect.innerHTML += `<option value="${c}">${c}</option>`);
+        catSelect.innerHTML = '<option value="" disabled selected>ক্যাটাগরি</option>';
+        categories.forEach(c => {
+            const opt = document.createElement('option');
+            opt.value = c;
+            opt.textContent = c;
+            catSelect.appendChild(opt);
+        });
 
         // Populate Filter Account in History
         filterAccount.innerHTML = '<option value="">সকল একাউন্ট</option>';
-        accounts.forEach(a => filterAccount.innerHTML += `<option value="${a}">${a}</option>`);
+        accounts.forEach(a => {
+            const opt = document.createElement('option');
+            opt.value = a;
+            opt.textContent = a;
+            filterAccount.appendChild(opt);
+        });
 
         const catList = document.getElementById('category-list');
         const accList = document.getElementById('account-list');
 
         catList.innerHTML = '';
-        categories.forEach(c => catList.innerHTML += `<li>${c} <button style="color:red;border:none;background:none;" onclick="removeCategory('${c}')"><i class="fas fa-trash"></i></button></li>`);
+        categories.forEach(c => {
+            const li = document.createElement('li');
+            const label = document.createTextNode(`${c} `);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.style.cssText = 'color:red;border:none;background:none;cursor:pointer;';
+            btn.innerHTML = '<i class="fas fa-trash"></i>';
+            btn.addEventListener('click', () => window.removeCategory(c));
+            li.appendChild(label);
+            li.appendChild(btn);
+            catList.appendChild(li);
+        });
 
         accList.innerHTML = '';
-        accounts.forEach(a => accList.innerHTML += `<li>${a} <button style="color:red;border:none;background:none;" onclick="removeAccount('${a}')"><i class="fas fa-trash"></i></button></li>`);
+        accounts.forEach(a => {
+            const li = document.createElement('li');
+            const label = document.createTextNode(`${a} `);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.style.cssText = 'color:red;border:none;background:none;cursor:pointer;';
+            btn.innerHTML = '<i class="fas fa-trash"></i>';
+            btn.addEventListener('click', () => window.removeAccount(a));
+            li.appendChild(label);
+            li.appendChild(btn);
+            accList.appendChild(li);
+        });
     };
 
     // Settings Updates
@@ -3031,13 +3621,16 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     safeListener('update-name-btn', async () => {
-        const name = document.getElementById('settings-name').value;
+        const name = document.getElementById('settings-name').value.trim();
         if (!name) return;
         try {
-            await db.collection('users').doc(currentUser.uid).update({ name: name });
+            await db.collection('users').doc(currentUser.uid).set({ name: name }, { merge: true });
             await currentUser.updateProfile({ displayName: name });
+            window.userDisplayName = name;
+            const welcomeNameEl = document.getElementById('welcome-user-name');
+            if (welcomeNameEl) welcomeNameEl.innerText = name;
             showToast("নাম আপডেট হয়েছে");
-        } catch (e) { console.error(e); }
+        } catch (e) { console.error(e); showToast("নাম আপডেট করতে সমস্যা হয়েছে", "error"); }
     });
 
     safeListener('update-email-btn', async () => {
@@ -3229,9 +3822,11 @@ document.addEventListener('DOMContentLoaded', () => {
             });
 
             if (expiredDocRefs.length > 0) {
-                const batch = db.batch();
-                expiredDocRefs.forEach(ref => batch.delete(ref));
-                batch.commit().catch(e => console.warn("Auto purge warning:", e));
+                for (let i = 0; i < expiredDocRefs.length; i += 450) {
+                    const batch = db.batch();
+                    expiredDocRefs.slice(i, i + 450).forEach(ref => batch.delete(ref));
+                    batch.commit().catch(e => console.warn("Auto purge warning:", e));
+                }
             }
         } catch (e) {
             console.warn("Load trash Firestore warning (falling back to local):", e);
@@ -3325,7 +3920,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <div class="trash-item-top">
                     <div class="trash-item-info">
                         <span class="trash-type-badge ${typeBadgeClass}">${typeLabel}</span>
-                        <h4>${title}</h4>
+                        <h4>${escapeHtml(title)}</h4>
                         <div class="trash-item-meta">
                             <span>মুছে ফেলা হয়েছে: ${deletedDateStr}</span>
                             <span class="days-left-badge"><i class="fas fa-clock"></i> ${daysLeft} দিন বাকি</span>
@@ -3347,7 +3942,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (restoreBtn) {
                 restoreBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
-                    window.restoreTrashItem(item.id);
+                    window.restoreTrashItem(item.id, restoreBtn);
                 });
             }
             const permDelBtn = li.querySelector('.btn-perm-delete-trash');
@@ -3362,8 +3957,12 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     };
 
-    window.restoreTrashItem = async (trashDocId) => {
+    window.restoreTrashItem = async (trashDocId, triggerBtn = null) => {
         if (!currentUser) return;
+        if (triggerBtn) {
+            if (triggerBtn.disabled) return;
+            triggerBtn.disabled = true;
+        }
         try {
             let trashData = trashItems.find(item => item.id === trashDocId);
             const trashRef = db.collection('users').doc(currentUser.uid).collection('trash').doc(trashDocId);
@@ -3391,6 +3990,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (data.type === 'income' || data.type === 'expense') {
                     await updateStats(data.amount, data.type, false);
                 }
+                await applyTransactionToAccountBalances(data, false);
                 loadDashboard();
                 loadFirstPageTransactions();
             } else if (sourceCollection === 'recurring_templates') {
@@ -3428,6 +4028,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (e) {
             console.error("Restore error:", e);
             showToast("রিস্টোর করতে সমস্যা হয়েছে: " + e.message, "error");
+            if (triggerBtn) triggerBtn.disabled = false;
         }
     };
 
@@ -3455,13 +4056,14 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (!confirm("রিসাইকেল বিনের সব আইটেম স্থায়ীভাবে মুছে ফেলতে চান? এটি আর ফিরিয়ে আনা যাবে না।")) return;
         try {
-            saveLocalTrashList([]);
-            try {
+            const snap = await db.collection('users').doc(currentUser.uid).collection('trash').get();
+            const docs = snap.docs;
+            for (let i = 0; i < docs.length; i += 450) {
                 const batch = db.batch();
-                const snap = await db.collection('users').doc(currentUser.uid).collection('trash').get();
-                snap.forEach(doc => batch.delete(doc.ref));
+                docs.slice(i, i + 450).forEach(doc => batch.delete(doc.ref));
                 await batch.commit();
-            } catch (_) {}
+            }
+            saveLocalTrashList([]);
             showToast("রিসাইকেল বিন সম্পূর্ণ খালি করা হয়েছে");
             loadTrash();
         } catch (e) {
@@ -3523,7 +4125,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     .replace('{message}', encodeURIComponent(text))
                     .replace('{msg}', encodeURIComponent(text));
 
-                if (!window.customSmsApiUrl.includes('{phone}') && !window.customSmsApiUrl.includes('{to}')) {
+                if (!window.customSmsApiUrl.includes('{phone}') && !window.customSmsApiUrl.includes('{to}') && !window.customSmsApiUrl.includes('{number}')) {
                     const sep = targetUrl.includes('?') ? '&' : '?';
                     targetUrl += `${sep}to=${encodeURIComponent(cleanPhone)}&message=${encodeURIComponent(text)}`;
                 }
@@ -3548,7 +4150,7 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             if (typeof emailjs !== 'undefined') {
                 showToast("ইমেইল পাঠানো হচ্ছে...", "info");
-                await emailjs.send("service_default", "template_default", {
+                await emailjs.send("amarhishab", "template_7btl1nj", {
                     to_email: email,
                     to_name: personName,
                     message: text,
@@ -3581,13 +4183,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (btnSheetWhatsapp) {
             const waTarget = data.whatsapp || data.phone;
-            btnSheetWhatsapp.innerHTML = `<i class="fab fa-whatsapp" style="font-size: 1.25rem;"></i> WhatsApp এ স্লিপ পাঠান ${waTarget ? `(${waTarget})` : ''}`;
+            btnSheetWhatsapp.innerHTML = `<i class="fab fa-whatsapp" style="font-size: 1.25rem;"></i> WhatsApp এ স্লিপ পাঠান ${waTarget ? `(${escapeHtml(waTarget)})` : ''}`;
         }
         if (btnSheetSms) {
-            btnSheetSms.innerHTML = `<i class="fas fa-comment-dots" style="font-size: 1.15rem;"></i> SMS পাঠান ${data.phone ? `(${data.phone})` : ''}`;
+            btnSheetSms.innerHTML = `<i class="fas fa-comment-dots" style="font-size: 1.15rem;"></i> SMS পাঠান ${data.phone ? `(${escapeHtml(data.phone)})` : ''}`;
         }
         if (btnSheetEmail) {
-            btnSheetEmail.innerHTML = `<i class="fas fa-envelope" style="font-size: 1.15rem;"></i> Email এ রসিদ পাঠান ${data.email ? `(${data.email})` : ''}`;
+            btnSheetEmail.innerHTML = `<i class="fas fa-envelope" style="font-size: 1.15rem;"></i> Email এ রসিদ পাঠান ${data.email ? `(${escapeHtml(data.email)})` : ''}`;
         }
 
         notifyActionSheetModal.classList.add('open');
@@ -3659,19 +4261,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (data.phone) {
             hasAny = true;
+            const cleanTel = String(data.phone).replace(/[^0-9+]/g, '');
             debtContactBadges.innerHTML += `
-                <a href="tel:${data.phone}" class="contact-badge" title="কল করুন">
-                    <i class="fas fa-phone"></i> ${data.phone}
+                <a href="tel:${escapeHtml(cleanTel)}" class="contact-badge" title="কল করুন">
+                    <i class="fas fa-phone"></i> ${escapeHtml(data.phone)}
                 </a>
             `;
         }
 
         if (data.whatsapp || data.phone) {
             hasAny = true;
-            const waNum = data.whatsapp || data.phone;
-            const cleanWa = waNum.startsWith('01') ? '88' + waNum : waNum;
+            const rawWa = String(data.whatsapp || data.phone).replace(/[^\d]/g, '');
+            const cleanWa = rawWa.startsWith('01') ? '88' + rawWa : rawWa;
             debtContactBadges.innerHTML += `
-                <a href="https://wa.me/${cleanWa}" target="_blank" class="contact-badge wa" title="WhatsApp চ্যাট">
+                <a href="https://wa.me/${escapeHtml(cleanWa)}" target="_blank" rel="noopener noreferrer" class="contact-badge wa" title="WhatsApp চ্যাট">
                     <i class="fab fa-whatsapp"></i> WhatsApp
                 </a>
             `;
@@ -3680,7 +4283,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (data.email) {
             hasAny = true;
             debtContactBadges.innerHTML += `
-                <a href="mailto:${data.email}" class="contact-badge email" title="ইমেইল করুন">
+                <a href="mailto:${escapeHtml(encodeURIComponent(data.email))}" class="contact-badge email" title="ইমেইল করুন">
                     <i class="fas fa-envelope"></i> Email
                 </a>
             `;
@@ -3799,21 +4402,34 @@ document.addEventListener('DOMContentLoaded', () => {
                 const hd = h.data();
                 const amt = parseFloat(hd.amount) || 0;
                 const isGiven = hd.type === 'GIVEN';
-                if (isGiven) totalGiven += amt;
-                else totalGot += amt;
+                const isInitial = hd.type === 'INITIAL';
 
-                const amtFormatted = `৳${amt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-                const typeBadge = isGiven ? 
-                    '<span style="color:#059669; font-weight:600; background:rgba(5,150,105,0.1); padding:3px 8px; border-radius:4px;">টাকা দিলাম (Lent)</span>' : 
-                    '<span style="color:#2563eb; font-weight:600; background:rgba(37,99,235,0.1); padding:3px 8px; border-radius:4px;">টাকা পেলাম (Received)</span>';
+                if (isGiven) {
+                    totalGiven = safeMath.add(totalGiven, Math.abs(amt));
+                } else if (isInitial) {
+                    if (amt >= 0) totalGiven = safeMath.add(totalGiven, amt);
+                    else totalGot = safeMath.add(totalGot, Math.abs(amt));
+                } else {
+                    totalGot = safeMath.add(totalGot, Math.abs(amt));
+                }
+
+                const amtFormatted = `৳${Math.abs(amt).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                const typeBadge = isGiven
+                    ? '<span style="color:#059669; font-weight:600; background:rgba(5,150,105,0.1); padding:3px 8px; border-radius:4px;">টাকা দিলাম (Lent)</span>'
+                    : (isInitial
+                        ? '<span style="color:#6b7280; font-weight:600; background:rgba(107,114,128,0.12); padding:3px 8px; border-radius:4px;">প্রারম্ভিক হিসাব (Initial)</span>'
+                        : '<span style="color:#2563eb; font-weight:600; background:rgba(37,99,235,0.1); padding:3px 8px; border-radius:4px;">টাকা পেলাম (Received)</span>');
+
+                const showInGivenCol = isGiven || (isInitial && amt >= 0);
+                const showInGotCol = (!isGiven && !isInitial) || (isInitial && amt < 0);
 
                 rowsHtml += `
                     <tr style="border-bottom: 1px solid #e5e7eb;">
                         <td style="padding: 10px; text-align: center; color: #6b7280;">${sl++}</td>
-                        <td style="padding: 10px; font-weight: 500;">${hd.date || ''}</td>
-                        <td style="padding: 10px;">${typeBadge}${hd.note ? `<div style="font-size: 11px; color: #6b7280; margin-top: 3px;">বিবরণ: ${hd.note}</div>` : ''}</td>
-                        <td style="padding: 10px; text-align: right; color: #059669; font-weight: 600;">${isGiven ? amtFormatted : '-'}</td>
-                        <td style="padding: 10px; text-align: right; color: #2563eb; font-weight: 600;">${!isGiven ? amtFormatted : '-'}</td>
+                        <td style="padding: 10px; font-weight: 500;">${escapeHtml(hd.date || '')}</td>
+                        <td style="padding: 10px;">${typeBadge}${hd.note ? `<div style="font-size: 11px; color: #6b7280; margin-top: 3px;">বিবরণ: ${escapeHtml(hd.note)}</div>` : ''}</td>
+                        <td style="padding: 10px; text-align: right; color: #059669; font-weight: 600;">${showInGivenCol ? amtFormatted : '-'}</td>
+                        <td style="padding: 10px; text-align: right; color: #2563eb; font-weight: 600;">${showInGotCol ? amtFormatted : '-'}</td>
                     </tr>
                 `;
             });
@@ -3832,7 +4448,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <html lang="bn">
                 <head>
                     <meta charset="UTF-8">
-                    <title>খতিয়ান বিবরণী - ${personName}</title>
+                    <title>খতিয়ান বিবরণী - ${escapeHtml(personName)}</title>
                     <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
                     <style>
                         * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -3965,9 +4581,9 @@ document.addEventListener('DOMContentLoaded', () => {
                         </div>
 
                         <div class="customer-box">
-                            <div><strong>গ্রাহকের নাম:</strong> ${personName}</div>
-                            <div><strong>মোবাইল:</strong> ${phone}</div>
-                            ${email ? `<div><strong>ইমেইল:</strong> ${email}</div>` : ''}
+                            <div><strong>গ্রাহকের নাম:</strong> ${escapeHtml(personName)}</div>
+                            <div><strong>মোবাইল:</strong> ${escapeHtml(phone)}</div>
+                            ${email ? `<div><strong>ইমেইল:</strong> ${escapeHtml(email)}</div>` : ''}
                             <div><strong>রিপোর্ট সময়:</strong> ${new Date().toLocaleTimeString()}</div>
                         </div>
 
@@ -4083,10 +4699,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // Upgraded WhatsApp Debt Reminder Button with Contact & bKash info
     if (btnDebtReminder) {
         btnDebtReminder.addEventListener('click', () => {
-            const personName = document.getElementById('debt-person-name')?.innerText || 'গ্রাহক';
-            const balEl = document.getElementById('debt-net-balance');
-            const rawBalText = balEl ? balEl.innerText.replace(/[^0-9.-]/g, '') : '0';
-            const bal = parseFloat(rawBalText) || 0;
+            const personName = (currentActiveDebtContact && currentActiveDebtContact.personName) || document.getElementById('debt-person-name')?.innerText || 'গ্রাহক';
+            const bal = currentActiveDebtContact ? (parseFloat(currentActiveDebtContact.netBalance) || 0) : 0;
 
             if (bal <= 0) {
                 showToast("এই ব্যক্তির কাছে আপনার কোনো পাওনা নেই।", "info");
@@ -4173,8 +4787,10 @@ document.addEventListener('DOMContentLoaded', () => {
             tDate.value = getLocalDateString(new Date());
 
             for (let i = 0; i < tAccount.options.length; i++) {
-                if (tAccount.options[i].value.toLowerCase().includes(parsedAccount.toLowerCase()) ||
-                    parsedAccount.toLowerCase().includes(tAccount.options[i].value.toLowerCase())) {
+                const optVal = (tAccount.options[i].value || '').trim().toLowerCase();
+                if (!optVal) continue;
+                if (optVal.includes(parsedAccount.toLowerCase()) ||
+                    parsedAccount.toLowerCase().includes(optVal)) {
                     tAccount.selectedIndex = i;
                     break;
                 }

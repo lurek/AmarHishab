@@ -80,7 +80,9 @@ self.addEventListener('fetch', event => {
         })
         .catch(() => {
           return caches.match(request).then(response => {
-            return response || caches.match('/index.html');
+            if (response) return response;
+            if (request.mode === 'navigate') return caches.match('/index.html');
+            return new Response('', { status: 503, statusText: 'Offline' });
           });
         })
     );
@@ -98,7 +100,7 @@ self.addEventListener('fetch', event => {
         const responseToCache = networkResponse.clone();
         caches.open(CACHE_NAME).then(cache => cache.put(request, responseToCache));
         return networkResponse;
-      });
+      }).catch(() => new Response('', { status: 503, statusText: 'Offline' }));
     })
   );
 });

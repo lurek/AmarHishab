@@ -176,6 +176,17 @@
                     </button>
                 </div>
 
+                <!-- Per-Account Live Wallet Balances -->
+                <section class="wallets-section" aria-label="একাউন্ট ব্যালেন্স">
+                    <div class="section-header-row">
+                        <h3><i class="fas fa-wallet" style="color: var(--primary-color); margin-right: 6px;"></i>একাউন্ট ব্যালেন্স</h3>
+                        <button id="manage-wallets-btn" type="button" class="section-link-btn">ম্যানেজ</button>
+                    </div>
+                    <div id="wallets-list" class="wallets-scroll-grid">
+                        <!-- Wallet cards injected by script.js -->
+                    </div>
+                </section>
+
                 <!-- Monthly Comparison Card -->
                 <div id="comparison-card" class="chart-section"
                     style="padding:15px; margin-bottom:20px; border-radius:12px; background:var(--card-bg); box-shadow:var(--shadow-sm);">
@@ -188,11 +199,11 @@
                 </div>
 
                 <!-- NEW: Budget Progress Card -->
-                <div id="budget-card" class="chart-section" style="cursor: pointer;">
+                <div id="budget-card" class="chart-section budget-card-enhanced" style="cursor: pointer;">
                     <div
                         style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
                         <h3>মাসিক বাজেট</h3>
-                        <span id="budget-status-text" style="font-size: 0.85rem; font-weight: 500;">0% খরচ</span>
+                        <span id="budget-status-text" style="font-size: 0.85rem; font-weight: 600;">0% খরচ</span>
                     </div>
                     <div class="progress-container"
                         style="background: var(--light-border); border-radius: 10px; height: 10px; overflow: hidden;">
@@ -201,10 +212,12 @@
                         </div>
                     </div>
                     <div
-                        style="display: flex; justify-content: space-between; margin-top: 5px; font-size: 0.8rem; color: var(--secondary-color);">
+                        style="display: flex; justify-content: space-between; margin-top: 6px; font-size: 0.8rem; color: var(--secondary-color);">
                         <span>খরচ: ৳<span id="budget-spent">0</span></span>
                         <span>লিমিট: ৳<span id="budget-limit-display">0</span></span>
                     </div>
+                    <div id="budget-daily-safe" class="budget-daily-safe hidden"></div>
+                    <div id="category-budgets-progress" class="category-budgets-progress"></div>
                 </div>
 
                 <!-- Budget Alert -->
@@ -217,6 +230,17 @@
                     <h3>খরচের বিবরণ (চলতি মাস)</h3>
                     <div class="chart-container">
                         <canvas id="expenses-chart"></canvas>
+                    </div>
+                </section>
+
+                <!-- 6-Month Cashflow Trend Chart -->
+                <section id="cashflow-chart-section" class="chart-section">
+                    <div class="section-header-row" style="margin-bottom: 10px;">
+                        <h3>আয়-ব্যয়ের ধারা (গত ৬ মাস)</h3>
+                        <span class="chart-subtitle-pill">আয় বনাম খরচ</span>
+                    </div>
+                    <div class="chart-container" style="height: 220px;">
+                        <canvas id="cashflow-chart"></canvas>
                     </div>
                 </section>
 
@@ -536,6 +560,15 @@
                         <option value="borrow">দেনা (Borrow)</option>
                     </select>
 
+                    <!-- Optional Wallet Sync Toggle -->
+                    <label class="wallet-sync-toggle" for="t-debt-sync-wallet">
+                        <input type="checkbox" id="t-debt-sync-wallet">
+                        <div>
+                            <span class="wallet-sync-title">একাউন্ট ব্যালেন্সে প্রভাব ফেলবে (Wallet Sync)</span>
+                            <span class="wallet-sync-sub">উপরের সিলেক্ট করা একাউন্ট থেকে টাকা কমবে/বাড়বে</span>
+                        </div>
+                    </label>
+
                     <!-- Optional Contact & Due Date Inputs -->
                     <div style="margin-top: 10px; border-top: 1px dashed var(--border-color); padding-top: 10px;">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
@@ -656,13 +689,19 @@
 
     <!-- Budget Modal -->
     <div id="budget-modal" class="modal">
-        <div class="modal-content">
+        <div class="modal-content" style="max-width: 460px;">
             <span class="close-btn" aria-label="Close">&times;</span>
             <h2>মাসিক বাজেট</h2>
-            <p style="margin-bottom: 10px; color: var(--secondary-color);">এই মাসের জন্য আপনার খরচের সর্বোচ্চ সীমা
-                নির্ধারণ করুন।</p>
-            <input type="number" id="budget-limit-input" placeholder="বাজেট লিমিট (৳)">
-            <button id="save-budget-btn" class="primary-btn full-width">সেভ করুন</button>
+            <p style="margin-bottom: 10px; color: var(--secondary-color); font-size: 0.86rem;">এই মাসের জন্য আপনার মোট ও ক্যাটাগরি অনুযায়ী খরচের সীমা নির্ধারণ করুন।</p>
+            <label style="font-size: 0.8rem; font-weight: 600; color: var(--secondary-color); display: block; margin-bottom: 4px;">মোট মাসিক বাজেট (৳)</label>
+            <input type="number" id="budget-limit-input" placeholder="যেমন: ২৫০০০">
+            <div class="category-budget-section">
+                <h4><i class="fas fa-tags" style="color: var(--primary-color); margin-right: 5px;"></i>ক্যাটাগরি বাজেট (ঐচ্ছিক)</h4>
+                <div id="category-budget-inputs" class="category-budget-inputs">
+                    <!-- Populated dynamically by script.js -->
+                </div>
+            </div>
+            <button id="save-budget-btn" class="primary-btn full-width" style="margin-top: 14px;">সেভ করুন</button>
         </div>
     </div>
 
@@ -873,6 +912,13 @@
                         <input type="number" id="debt-new-amount" placeholder="পরিমাণ" class="compact-input">
                     </div>
                     <input type="date" id="debt-new-date" class="compact-input debt-date-input">
+                </div>
+                <div class="debt-wallet-sync-row">
+                    <label class="wallet-sync-toggle compact" for="debt-detail-sync-wallet">
+                        <input type="checkbox" id="debt-detail-sync-wallet">
+                        <span>ওয়ালেট সিঙ্ক</span>
+                    </label>
+                    <select id="debt-detail-sync-account" class="compact-input hidden"></select>
                 </div>
                 <div class="debt-action-btn-row">
                     <button id="btn-give-money" class="primary-btn btn-give-compact" type="button">

@@ -6,10 +6,16 @@ android {
 
     signingConfigs {
         release {
-            storeFile file('release/amarhishab-release.jks')
-            storePassword 'Lurek615@$'
-            keyAlias 'amarhishab'
-            keyPassword 'Lurek615@$'
+            def ksFile = System.getenv("KEYSTORE_FILE") ?: project.findProperty("AMARHISHAB_KEYSTORE_FILE") ?: 'release/amarhishab-release.jks'
+            def ksPassword = System.getenv("KEYSTORE_PASSWORD") ?: project.findProperty("AMARHISHAB_KEYSTORE_PASSWORD")
+            def ksAlias = System.getenv("KEY_ALIAS") ?: project.findProperty("AMARHISHAB_KEY_ALIAS") ?: 'amarhishab'
+            def kPassword = System.getenv("KEY_PASSWORD") ?: project.findProperty("AMARHISHAB_KEY_PASSWORD") ?: ksPassword
+            if (ksPassword && file(ksFile).exists()) {
+                storeFile file(ksFile)
+                storePassword ksPassword
+                keyAlias ksAlias
+                keyPassword kPassword
+            }
         }
     }
 
