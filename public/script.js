@@ -162,6 +162,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let cashflowChartInstance = null;
     let userAccountsList = ['নগদ', 'বিকাশ', 'ব্যাংক'];
     let accountBalancesMap = {};
+    let pendingReceiptData = null;
     let currentType = 'expense'; // expense, income, transfer, debt, recurring
     let currentSuggestionNames = [];
     let isBalanceHidden = localStorage.getItem('balance_hidden') === 'true';
@@ -379,9 +380,14 @@ document.addEventListener('DOMContentLoaded', () => {
         // Dynamically sync latest release version & APK download links from GitHub / version.json
         syncLatestAppVersion();
 
-        // Initialize Balance Visibility & Back Button
+        // Initialize Balance Visibility, Back Button & Phase 2/3 Modules
         updateBalanceEyeIcon();
         setupAndroidBackButton();
+        setupAccentThemes();
+        setupLanguageToggle();
+        setupPinLock();
+        setupVoiceAndReceipt();
+        setupMessSplitter();
     };
 
     // --- AUTO-SYNC LATEST GITHUB RELEASE & APK LINKS ---
@@ -2899,7 +2905,11 @@ document.addEventListener('DOMContentLoaded', () => {
                         name, amount, date, account: tAccount.value, type: currentType,
                         category: currentType === 'expense' ? tCategory.value : null, createdAt: new Date().toISOString()
                     };
+                    if (pendingReceiptData) {
+                        newTxn.receiptData = pendingReceiptData;
+                    }
                     await userRef.collection('expenses').add(newTxn);
+                    clearPendingReceipt();
                     showToast("লেনদেন সফল!", "success");
                     await updateStats(amount, currentType);
                     await applyTransactionToAccountBalances(newTxn, false);
@@ -3031,6 +3041,20 @@ document.addEventListener('DOMContentLoaded', () => {
             if (a === data.account) opt.selected = true;
             accSel.appendChild(opt);
         });
+        const editReceiptWrap = document.getElementById('edit-receipt-preview-wrap');
+        const editReceiptImg = document.getElementById('edit-receipt-img');
+        const editReceiptLink = document.getElementById('edit-receipt-link');
+        if (editReceiptWrap && editReceiptImg && editReceiptLink) {
+            if (data.receiptData && String(data.receiptData).startsWith('data:image/')) {
+                editReceiptImg.src = data.receiptData;
+                editReceiptLink.href = data.receiptData;
+                editReceiptWrap.classList.remove('hidden');
+            } else {
+                editReceiptImg.src = '';
+                editReceiptLink.removeAttribute('href');
+                editReceiptWrap.classList.add('hidden');
+            }
+        }
         editModal.classList.add('open');
     };
 
@@ -4843,6 +4867,523 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
         history.pushState(null, document.title, location.href);
+    };
+
+    // ==========================================
+    // PHASE 2 & 3: ACCENT THEMES, i18n, PIN LOCK,
+    // VOICE QUICK-ADD, RECEIPT UPLOAD & MESS SPLITTER
+    // ==========================================
+    const clearPendingReceipt = () => {
+        pendingReceiptData = null;
+        const inp = document.getElementById('t-receipt-input');
+        const wrap = document.getElementById('t-receipt-preview-wrap');
+        const img = document.getElementById('t-receipt-preview');
+        const lbl = document.getElementById('t-receipt-label-text');
+        if (inp) inp.value = '';
+        if (img) img.src = '';
+        if (wrap) wrap.classList.add('hidden');
+        if (lbl) lbl.textContent = 'রসিদের ছবি যুক্ত করুন (ঐচ্ছিক)';
+    };
+
+    const compressReceiptImage = (file) => new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('File read failed'));
+        reader.onload = () => {
+            const img = new Image();
+            img.onerror = () => reject(new Error('Invalid image'));
+            img.onload = () => {
+                const maxDim = 720;
+                let { width, height } = img;
+                if (width > maxDim || height > maxDim) {
+                    const ratio = Math.min(maxDim / width, maxDim / height);
+                    width = Math.round(width * ratio);
+                    height = Math.round(height * ratio);
+                }
+                const canvas = document.createElement('canvas');
+                canvas.width = width;
+                canvas.height = height;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0, width, height);
+                let dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+                if (dataUrl.length > 140000) {
+                    dataUrl = canvas.toDataURL('image/jpeg', 0.48);
+                }
+                if (dataUrl.length > 145000) {
+                    return reject(new Error('ছবিটি অনেক বড়, অনুগ্রহ করে ছোট ছবি দিন'));
+                }
+                resolve(dataUrl);
+            };
+            img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+    });
+
+    const parseVoiceTextToTxn = (transcript) => {
+        const bnMap = { '০': '0', '১': '1', '২': '2', '৩': '3', '৪': '4', '৫': '5', '৬': '6', '৭': '7', '৮': '8', '৯': '9' };
+        const normalized = String(transcript || '').replace(/[০-৯]/g, d => bnMap[d]).trim();
+        const amtMatch = normalized.match(/(\d+(?:\.\d{1,2})?)/);
+        const amount = amtMatch ? parseFloat(amtMatch[1]) : null;
+        const isIncome = /(আয়|বেতন|পাইছি|পেলাম|income|salary|received|earned)/i.test(normalized);
+        let accountHint = '';
+        if (/(বিকাশ|bkash)/i.test(normalized)) accountHint = 'বিকাশ';
+        else if (/(নগদ|nagad)/i.test(normalized)) accountHint = 'নগদ';
+        else if (/(রকেট|rocket)/i.test(normalized)) accountHint = 'রকেট';
+        else if (/(ব্যাংক|bank)/i.test(normalized)) accountHint = 'ব্যাংক';
+        else if (/(ক্যাশ|cash)/i.test(normalized)) accountHint = 'ক্যাশ';
+
+        const cleanedName = normalized
+            .replace(/(\d+(?:\.\d{1,2})?)/g, '')
+            .replace(/(টাকা|taka|tk|bdt|বিকাশ|bkash|নগদ|nagad|রকেট|rocket|ব্যাংক|bank|ক্যাশ|cash)/gi, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+        return {
+            name: cleanedName || normalized,
+            amount,
+            type: isIncome ? 'income' : 'expense',
+            accountHint
+        };
+    };
+
+    const setupVoiceAndReceipt = () => {
+        const receiptInput = document.getElementById('t-receipt-input');
+        const receiptClear = document.getElementById('t-receipt-clear');
+        const receiptWrap = document.getElementById('t-receipt-preview-wrap');
+        const receiptImg = document.getElementById('t-receipt-preview');
+        const receiptLbl = document.getElementById('t-receipt-label-text');
+
+        if (receiptInput) {
+            receiptInput.addEventListener('change', async (e) => {
+                const file = e.target.files && e.target.files[0];
+                if (!file) return;
+                try {
+                    if (receiptLbl) receiptLbl.textContent = 'রসিদ কমপ্রেস হচ্ছে...';
+                    pendingReceiptData = await compressReceiptImage(file);
+                    if (receiptImg) receiptImg.src = pendingReceiptData;
+                    if (receiptWrap) receiptWrap.classList.remove('hidden');
+                    if (receiptLbl) receiptLbl.textContent = 'রসিদ যুক্ত হয়েছে (পরিবর্তন করুন)';
+                } catch (err) {
+                    clearPendingReceipt();
+                    showToast(err.message || 'রসিদ যুক্ত করা যায়নি', 'error');
+                }
+            });
+        }
+        if (receiptClear) {
+            receiptClear.addEventListener('click', clearPendingReceipt);
+        }
+
+        const voiceBtn = document.getElementById('voice-quick-add-btn');
+        if (voiceBtn) {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            voiceBtn.addEventListener('click', () => {
+                if (!SpeechRecognition) {
+                    return showToast('আপনার ব্রাউজারে ভয়েস ইনপুট সাপোর্ট করে না', 'info');
+                }
+                const recognition = new SpeechRecognition();
+                recognition.lang = localStorage.getItem('app_lang') === 'en' ? 'en-US' : 'bn-BD';
+                recognition.interimResults = false;
+                recognition.maxAlternatives = 1;
+                voiceBtn.classList.add('listening');
+                showToast('বলুন... যেমন: "বাজার ৫০০ টাকা বিকাশ"', 'info');
+
+                recognition.onresult = (event) => {
+                    const transcript = event.results[0][0].transcript;
+                    const parsed = parseVoiceTextToTxn(transcript);
+                    if (parsed.name) tName.value = parsed.name;
+                    if (parsed.amount) tAmount.value = parsed.amount;
+                    if (parsed.accountHint && tAccount) {
+                        for (let i = 0; i < tAccount.options.length; i++) {
+                            const val = (tAccount.options[i].value || '').toLowerCase();
+                            if (val && (val.includes(parsed.accountHint.toLowerCase()) || parsed.accountHint.toLowerCase().includes(val))) {
+                                tAccount.selectedIndex = i;
+                                break;
+                            }
+                        }
+                    }
+                    showToast(`শনাক্ত হয়েছে: "${transcript}"`, 'success');
+                };
+                recognition.onerror = () => showToast('ভয়েস শোনা যায়নি, আবার চেষ্টা করুন', 'error');
+                recognition.onend = () => voiceBtn.classList.remove('listening');
+                recognition.start();
+            });
+        }
+    };
+
+    const setupAccentThemes = () => {
+        const themeMetaColors = {
+            indigo: '#4f46e5',
+            emerald: '#059669',
+            ocean: '#0284c7',
+            violet: '#7c3aed'
+        };
+        const applyAccent = (themeId) => {
+            const valid = themeMetaColors[themeId] ? themeId : 'indigo';
+            document.documentElement.dataset.accent = valid;
+            localStorage.setItem('accent_theme', valid);
+            const meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', themeMetaColors[valid]);
+            document.querySelectorAll('input[name="accent-theme"]').forEach(r => {
+                r.checked = r.value === valid;
+            });
+        };
+        applyAccent(localStorage.getItem('accent_theme') || 'indigo');
+        document.querySelectorAll('input[name="accent-theme"]').forEach(radio => {
+            radio.addEventListener('change', () => {
+                if (radio.checked) {
+                    applyAccent(radio.value);
+                    showToast('থিম কালার আপডেট হয়েছে!', 'success');
+                }
+            });
+        });
+    };
+
+    const setupLanguageToggle = () => {
+        const langBtn = document.getElementById('lang-toggle-btn');
+        const dict = {
+            en: {
+                subtitle: "Today's Income & Expense Summary",
+                nav_home: 'Home',
+                nav_history: 'History',
+                nav_debt: 'Khata',
+                nav_recurring: 'Recurring',
+                nav_menu: 'Menu',
+                qa_expense: 'Expense',
+                qa_income: 'Income',
+                qa_sms: 'SMS Parser',
+                qa_debt: 'Debt Khata',
+                bal_title: 'Current Balance'
+            },
+            bn: {
+                subtitle: 'আপনার আজকের আয়-ব্যয়ের হিসাব',
+                nav_home: 'হোম',
+                nav_history: 'হিস্ট্রি',
+                nav_debt: 'দেনা-পাওনা',
+                nav_recurring: 'রিকারিং',
+                nav_menu: 'মেনু',
+                qa_expense: 'খরচ',
+                qa_income: 'আয়',
+                qa_sms: 'SMS পার্সার',
+                qa_debt: 'দেনা-পাওনা',
+                bal_title: 'বর্তমান ব্যালেন্স'
+            }
+        };
+
+        const applyLang = (lang) => {
+            const l = lang === 'en' ? 'en' : 'bn';
+            localStorage.setItem('app_lang', l);
+            document.documentElement.lang = l;
+            if (langBtn) langBtn.textContent = l === 'en' ? 'বাং' : 'EN';
+            const t = dict[l];
+
+            const subEl = document.querySelector('.welcome-subtitle');
+            if (subEl) subEl.textContent = t.subtitle;
+            const balH4 = document.querySelector('.balance-header-row h4');
+            if (balH4) balH4.textContent = t.bal_title;
+
+            const navMap = { home: t.nav_home, history: t.nav_history, debt: t.nav_debt, recurring: t.nav_recurring, menu: t.nav_menu };
+            document.querySelectorAll('.nav-item').forEach(btn => {
+                const target = btn.getAttribute('data-target');
+                const span = btn.querySelector('span');
+                if (span && navMap[target]) span.textContent = navMap[target];
+            });
+
+            const qaMap = {
+                'quick-add-expense': t.qa_expense,
+                'quick-add-income': t.qa_income,
+                'quick-sms-parser': t.qa_sms,
+                'quick-go-debt': t.qa_debt
+            };
+            Object.entries(qaMap).forEach(([id, label]) => {
+                const span = document.querySelector(`#${id} span`);
+                if (span) span.textContent = label;
+            });
+        };
+
+        applyLang(localStorage.getItem('app_lang') || 'bn');
+        if (langBtn) {
+            langBtn.addEventListener('click', () => {
+                const next = localStorage.getItem('app_lang') === 'en' ? 'bn' : 'en';
+                applyLang(next);
+                showToast(next === 'en' ? 'Switched to English' : 'বাংলা ভাষা চালু হয়েছে', 'info');
+            });
+        }
+    };
+
+    const setupPinLock = () => {
+        const overlay = document.getElementById('app-lock-overlay');
+        const dots = document.querySelectorAll('#pin-dots span');
+        const errorMsg = document.getElementById('pin-error-msg');
+        const statusBadge = document.getElementById('pin-status-badge');
+        const savePinBtn = document.getElementById('save-pin-btn');
+        const removePinBtn = document.getElementById('remove-pin-btn');
+        const pinInput = document.getElementById('settings-pin-input');
+        let enteredPin = '';
+        let hiddenSince = 0;
+
+        const hashPin = async (pin) => {
+            const salted = `amarhishab_v1_${pin}`;
+            if (window.crypto && window.crypto.subtle) {
+                const buf = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(salted));
+                return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+            }
+            return btoa(salted);
+        };
+
+        const refreshPinSettingsUI = () => {
+            const hasPin = Boolean(localStorage.getItem('amarhishab_pin_hash'));
+            if (statusBadge) {
+                statusBadge.textContent = hasPin ? 'চালু আছে' : 'বন্ধ আছে';
+                statusBadge.classList.toggle('active', hasPin);
+            }
+            if (removePinBtn) removePinBtn.classList.toggle('hidden', !hasPin);
+        };
+
+        const renderDots = () => {
+            dots.forEach((d, idx) => d.classList.toggle('filled', idx < enteredPin.length));
+        };
+
+        const showLockScreen = () => {
+            if (!overlay || !localStorage.getItem('amarhishab_pin_hash')) return;
+            enteredPin = '';
+            renderDots();
+            if (errorMsg) errorMsg.classList.add('hidden');
+            overlay.classList.remove('hidden');
+        };
+
+        const handleDigit = async (digit) => {
+            if (enteredPin.length >= 4) return;
+            enteredPin += digit;
+            renderDots();
+            if (errorMsg) errorMsg.classList.add('hidden');
+
+            if (enteredPin.length === 4) {
+                const hashed = await hashPin(enteredPin);
+                if (hashed === localStorage.getItem('amarhishab_pin_hash')) {
+                    if (overlay) overlay.classList.add('hidden');
+                    enteredPin = '';
+                    renderDots();
+                } else {
+                    if (errorMsg) errorMsg.classList.remove('hidden');
+                    enteredPin = '';
+                    setTimeout(renderDots, 250);
+                }
+            }
+        };
+
+        document.querySelectorAll('.pin-key[data-digit]').forEach(btn => {
+            btn.addEventListener('click', () => handleDigit(btn.getAttribute('data-digit')));
+        });
+        const pinClearBtn = document.getElementById('pin-clear-btn');
+        if (pinClearBtn) pinClearBtn.addEventListener('click', () => { enteredPin = ''; renderDots(); });
+        const pinBackBtn = document.getElementById('pin-back-btn');
+        if (pinBackBtn) pinBackBtn.addEventListener('click', () => { enteredPin = enteredPin.slice(0, -1); renderDots(); });
+
+        if (savePinBtn && pinInput) {
+            savePinBtn.addEventListener('click', async () => {
+                const raw = pinInput.value.trim();
+                if (!/^\d{4}$/.test(raw)) {
+                    return showToast('ঠিক ৪টি ইংরেজি সংখ্যা (0-9) দিন', 'error');
+                }
+                const hashed = await hashPin(raw);
+                localStorage.setItem('amarhishab_pin_hash', hashed);
+                pinInput.value = '';
+                refreshPinSettingsUI();
+                showToast('৪-সংখ্যার PIN লক চালু হয়েছে!', 'success');
+            });
+        }
+
+        if (removePinBtn) {
+            removePinBtn.addEventListener('click', () => {
+                if (!confirm('অ্যাপ PIN লক বন্ধ করতে চান?')) return;
+                localStorage.removeItem('amarhishab_pin_hash');
+                refreshPinSettingsUI();
+                showToast('PIN লক বন্ধ করা হয়েছে', 'info');
+            });
+        }
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                hiddenSince = Date.now();
+            } else if (hiddenSince && Date.now() - hiddenSince > 30000 && localStorage.getItem('amarhishab_pin_hash')) {
+                showLockScreen();
+            }
+        });
+
+        refreshPinSettingsUI();
+        if (localStorage.getItem('amarhishab_pin_hash')) {
+            showLockScreen();
+        }
+    };
+
+    const setupMessSplitter = () => {
+        const modal = document.getElementById('mess-splitter-modal');
+        const menuBtn = document.getElementById('menu-mess-splitter');
+        const modeBtns = document.querySelectorAll('.mess-mode-btn');
+        const billInputs = document.getElementById('mess-bill-inputs');
+        const mealInputs = document.getElementById('mess-meal-inputs');
+        const membersContainer = document.getElementById('mess-members-rows');
+        const addMemberBtn = document.getElementById('btn-add-mess-member');
+        const calcBtn = document.getElementById('btn-calculate-split');
+        const resultBox = document.getElementById('mess-result-box');
+        const resultSummary = document.getElementById('mess-result-summary');
+        const resultList = document.getElementById('mess-result-list');
+        const shareWaBtn = document.getElementById('btn-share-mess-wa');
+        const postDebtBtn = document.getElementById('btn-post-mess-debt');
+
+        if (!modal) return;
+        let currentMessMode = 'bill';
+        let lastSplitShareText = '';
+        let lastDueEntries = [];
+
+        const addMemberRow = (name = '', meals = '', deposit = '') => {
+            if (!membersContainer) return;
+            const row = document.createElement('div');
+            row.className = 'mess-member-row';
+            row.innerHTML = `
+                <input type="text" class="mm-name" placeholder="নাম" value="${escapeHtml(name)}">
+                <input type="number" class="mm-meals" placeholder="মিল" min="0" step="0.5" value="${escapeHtml(meals)}">
+                <input type="number" class="mm-deposit" placeholder="জমা (৳)" min="0" value="${escapeHtml(deposit)}">
+                <button type="button" class="mess-remove-row-btn" title="সরান">&times;</button>
+            `;
+            row.querySelector('.mess-remove-row-btn').addEventListener('click', () => row.remove());
+            membersContainer.appendChild(row);
+        };
+
+        if (menuBtn) {
+            menuBtn.addEventListener('click', () => {
+                modal.classList.add('open');
+                if (membersContainer && membersContainer.children.length === 0) {
+                    addMemberRow('আমি', '', '');
+                    addMemberRow('সদস্য ২', '', '');
+                    addMemberRow('সদস্য ৩', '', '');
+                }
+            });
+        }
+
+        modeBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                modeBtns.forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                currentMessMode = btn.getAttribute('data-mess-mode') || 'bill';
+                if (billInputs) billInputs.classList.toggle('hidden', currentMessMode !== 'bill');
+                if (mealInputs) mealInputs.classList.toggle('hidden', currentMessMode !== 'meal');
+                if (resultBox) resultBox.classList.add('hidden');
+            });
+        });
+
+        if (addMemberBtn) addMemberBtn.addEventListener('click', () => addMemberRow());
+
+        if (calcBtn) {
+            calcBtn.addEventListener('click', () => {
+                lastDueEntries = [];
+                if (resultList) resultList.innerHTML = '';
+
+                if (currentMessMode === 'bill') {
+                    const title = (document.getElementById('split-bill-title')?.value || 'গ্রুপ বিল').trim();
+                    const total = parseFloat(document.getElementById('split-bill-total')?.value);
+                    const members = (document.getElementById('split-bill-members')?.value || '')
+                        .split(/[,\n]+/).map(s => s.trim()).filter(Boolean);
+
+                    if (!Number.isFinite(total) || total <= 0 || members.length < 2) {
+                        return showToast('সঠিক বিল (> ০) এবং অন্তত ২ জন সদস্যের নাম দিন', 'error');
+                    }
+
+                    const perPerson = Math.round((total / members.length) * 100) / 100;
+                    if (resultSummary) {
+                        resultSummary.textContent = `${title} • মোট ৳${total.toLocaleString('en-IN')} • জনপ্রতি ৳${perPerson.toLocaleString('en-IN')}`;
+                    }
+                    const lines = [`*${title} (AmarHishab বিল ভাগ)*`, `মোট বিল: ৳${total}`, `জনপ্রতি: ৳${perPerson}`, ''];
+                    members.forEach(m => {
+                        const li = document.createElement('li');
+                        li.innerHTML = `<span>${escapeHtml(m)}</span><strong style="color:var(--primary-color);">৳${perPerson.toLocaleString('en-IN')}</strong>`;
+                        resultList.appendChild(li);
+                        lines.push(`• ${m}: ৳${perPerson}`);
+                        if (!/^(আমি|me|self)$/i.test(m)) {
+                            lastDueEntries.push({ personName: m, amount: perPerson });
+                        }
+                    });
+                    lastSplitShareText = lines.join('\n');
+                } else {
+                    const rows = Array.from(membersContainer.querySelectorAll('.mess-member-row'));
+                    const parsed = rows.map(r => ({
+                        name: r.querySelector('.mm-name').value.trim(),
+                        meals: parseFloat(r.querySelector('.mm-meals').value) || 0,
+                        deposit: parseFloat(r.querySelector('.mm-deposit').value) || 0
+                    })).filter(m => m.name);
+
+                    const totalMeals = parsed.reduce((acc, m) => safeMath.add(acc, m.meals), 0);
+                    const totalDeposits = parsed.reduce((acc, m) => safeMath.add(acc, m.deposit), 0);
+                    const bazarInput = parseFloat(document.getElementById('mess-total-bazar')?.value);
+                    const totalBazar = Number.isFinite(bazarInput) && bazarInput > 0 ? bazarInput : totalDeposits;
+
+                    if (parsed.length === 0 || totalMeals <= 0 || totalBazar <= 0) {
+                        return showToast('সদস্যের নাম, মোট মিল (> ০) এবং বাজার/জমা দিন', 'error');
+                    }
+
+                    const mealRate = Math.round((totalBazar / totalMeals) * 100) / 100;
+                    if (resultSummary) {
+                        resultSummary.textContent = `মিল রেট: ৳${mealRate.toFixed(2)} • মোট বাজার: ৳${totalBazar.toLocaleString('en-IN')} • মোট মিল: ${totalMeals}`;
+                    }
+                    const lines = [`*মেস মিল হিসাব (AmarHishab)*`, `মোট বাজার: ৳${totalBazar} | মোট মিল: ${totalMeals}`, `মিল রেট: ৳${mealRate.toFixed(2)}`, ''];
+                    parsed.forEach(m => {
+                        const cost = Math.round(m.meals * mealRate * 100) / 100;
+                        const net = safeMath.sub(m.deposit, cost); // >0 পাবে, <0 দিবে
+                        const status = net >= 0
+                            ? `<strong style="color:var(--success-color);">পাবে ৳${net.toLocaleString('en-IN')}</strong>`
+                            : `<strong style="color:var(--danger-color);">দিবে ৳${Math.abs(net).toLocaleString('en-IN')}</strong>`;
+                        const li = document.createElement('li');
+                        li.innerHTML = `<span>${escapeHtml(m.name)} (${m.meals} মিল)</span>${status}`;
+                        resultList.appendChild(li);
+                        lines.push(`• ${m.name} (${m.meals} মিল, জমা ৳${m.deposit}): ${net >= 0 ? `পাবে ৳${net}` : `দিবে ৳${Math.abs(net)}`}`);
+                        if (net < 0 && !/^(আমি|me|self)$/i.test(m.name)) {
+                            lastDueEntries.push({ personName: m.name, amount: Math.abs(net) });
+                        }
+                    });
+                    lastSplitShareText = lines.join('\n');
+                }
+
+                if (resultBox) resultBox.classList.remove('hidden');
+            });
+        }
+
+        if (shareWaBtn) {
+            shareWaBtn.addEventListener('click', () => {
+                if (!lastSplitShareText) return;
+                window.open(`https://wa.me/?text=${encodeURIComponent(lastSplitShareText)}`, '_blank', 'noopener,noreferrer');
+            });
+        }
+
+        if (postDebtBtn) {
+            postDebtBtn.addEventListener('click', async () => {
+                if (!currentUser || lastDueEntries.length === 0) {
+                    return showToast('দেনা-পাওনায় যোগ করার মতো কোনো বকেয়া সদস্য নেই', 'info');
+                }
+                if (!confirm(`${lastDueEntries.length} জন সদস্যের বকেয়া দেনা-পাওনা খাতায় পাওনা হিসেবে যোগ করতে চান?`)) return;
+                try {
+                    const userRef = db.collection('users').doc(currentUser.uid);
+                    const todayStr = getLocalDateString(new Date());
+                    for (const entry of lastDueEntries) {
+                        const snap = await userRef.collection('ledgers').where('personName', '==', entry.personName).get();
+                        if (!snap.empty) {
+                            const doc = snap.docs[0];
+                            const newBal = safeMath.add(doc.data().netBalance || 0, entry.amount);
+                            await doc.ref.update({ netBalance: newBal, lastUpdated: todayStr });
+                            await doc.ref.collection('history').add({ amount: entry.amount, type: 'GIVEN', date: todayStr, note: 'মেস/বিল ভাগ', createdAt: new Date().toISOString() });
+                        } else {
+                            const newRef = await userRef.collection('ledgers').add({ personName: entry.personName, netBalance: entry.amount, lastUpdated: todayStr });
+                            await newRef.collection('history').add({ amount: entry.amount, type: 'GIVEN', date: todayStr, note: 'মেস/বিল ভাগ', createdAt: new Date().toISOString() });
+                        }
+                    }
+                    showToast(`${lastDueEntries.length} জনের বকেয়া দেনা-পাওনা খাতায় যুক্ত হয়েছে!`, 'success');
+                    loadDebts();
+                    loadDashboard();
+                    modal.classList.remove('open');
+                } catch (e) {
+                    console.error(e);
+                    showToast('দেনা-পাওনায় যোগ করতে সমস্যা হয়েছে', 'error');
+                }
+            });
+        }
     };
 
     // Auto-Run Init

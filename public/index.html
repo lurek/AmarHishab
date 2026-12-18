@@ -4,8 +4,53 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport"
-        content="viewport-fit=cover, width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content">
-    <title>AmarHishab</title>
+        content="viewport-fit=cover, width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
+    <title>AmarHishab (আমারহিসাব) — স্মার্ট আয়-ব্যয় ও দেনা-পাওনা হিসাব অ্যাপ</title>
+    <meta name="description"
+        content="AmarHishab (আমারহিসাব) — ব্যক্তিগত ও ব্যবসায়িক আয়-ব্যয়, বিকাশ/নগদ/ব্যাংক ওয়ালেট ব্যালেন্স, দেনা-পাওনা খতিয়ান, মেস মিল হিসাব এবং মাসিক বাজেট পরিচালনার ফ্রি স্মার্ট ফিনটেক অ্যাপ।">
+    <meta name="keywords"
+        content="AmarHishab, আমারহিসাব, expense tracker bangla, personal finance bangladesh, tallykhata alternative, digital khata, bKash SMS parser, mess meal calculator, দেনা পাওনা হিসাব, আয় ব্যয় হিসাব">
+    <meta name="author" content="MD. Tanvir Ahamed Siddike">
+    <meta name="robots" content="index, follow">
+    <link rel="canonical" href="https://amarhishab.web.app/">
+
+    <!-- Open Graph / Social Sharing -->
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="AmarHishab">
+    <meta property="og:title" content="AmarHishab (আমারহিসাব) — Smart Personal Finance & Digital Khata">
+    <meta property="og:description"
+        content="দৈনিক আয়-ব্যয়, ওয়ালেট ব্যালেন্স, দেনা-পাওনা খতিয়ান, মেস মিল হিসাব ও স্মার্ট বিকাশ/নগদ SMS পার্সার — সব এক অ্যাপে।">
+    <meta property="og:url" content="https://amarhishab.web.app/">
+    <meta property="og:image" content="https://amarhishab.web.app/icons/OG.png">
+    <meta property="og:locale" content="bn_BD">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="AmarHishab (আমারহিসাব) — Smart Personal Finance & Khata">
+    <meta name="twitter:description"
+        content="Track daily expenses, wallet balances, customer khata, budgets, and mess meals on Web & Android.">
+    <meta name="twitter:image" content="https://amarhishab.web.app/icons/OG.png">
+
+    <!-- Structured Data (JSON-LD) -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "AmarHishab (আমারহিসাব)",
+      "url": "https://amarhishab.web.app/",
+      "applicationCategory": "FinanceApplication",
+      "operatingSystem": "Web, Android",
+      "inLanguage": ["bn", "en"],
+      "description": "Smart personal finance, expense tracker, wallet manager, mess meal splitter, and digital customer khata for Bangladesh and international users.",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "BDT"
+      },
+      "author": {
+        "@type": "Person",
+        "name": "MD. Tanvir Ahamed Siddike"
+      }
+    }
+    </script>
 
     <link rel="icon" type="image/png" href="favicon.png">
     <link rel="apple-touch-icon" href="icons/icon-192x192.png">
@@ -79,6 +124,7 @@
                 <h1 id="page-title" class="brand-logo"><i class="fas fa-wallet"></i> AmarHishab</h1>
             </div>
             <div class="header-right">
+                <button id="lang-toggle-btn" class="header-lang-btn" aria-label="Switch language" title="বাংলা / English" type="button">EN</button>
                 <button id="mode-toggle" aria-label="Toggle dark mode" style="pointer-events: auto;"><i
                         class="fas fa-moon"></i></button>
                 <button id="profile-btn" aria-label="Profile" style="pointer-events: auto;"><i
@@ -437,6 +483,10 @@
                         <i class="fas fa-comment-dollar color-sms"></i>
                         <span>SMS পার্সার</span>
                     </button>
+                    <button class="menu-item" id="menu-mess-splitter">
+                        <i class="fas fa-users color-mess"></i>
+                        <span>মেস ও বিল ভাগ</span>
+                    </button>
                     <button class="menu-item" id="menu-settings">
                         <i class="fas fa-cog color-6"></i>
                         <span>সেটিংস</span>
@@ -520,7 +570,12 @@
             </div>
 
             <div class="modal-body">
-                <input type="text" id="t-name" placeholder="বিবরণ / নাম" required list="debt-names">
+                <div class="input-with-voice">
+                    <input type="text" id="t-name" placeholder="বিবরণ / নাম" required list="debt-names">
+                    <button type="button" id="voice-quick-add-btn" class="voice-mic-btn" title="ভয়েস দিয়ে লিখুন (যেমন: বাজার ৫০০ টাকা)" aria-label="Voice quick add">
+                        <i class="fas fa-microphone"></i>
+                    </button>
+                </div>
                 <datalist id="debt-names"></datalist>
 
                 <!-- Quick Amount Chips -->
@@ -590,6 +645,19 @@
                     </div>
                 </div>
 
+                <!-- Optional Receipt Photo Attachment -->
+                <div id="field-receipt" class="receipt-upload-box">
+                    <label class="receipt-upload-label" for="t-receipt-input">
+                        <i class="fas fa-camera"></i>
+                        <span id="t-receipt-label-text">রসিদের ছবি যুক্ত করুন (ঐচ্ছিক)</span>
+                    </label>
+                    <input type="file" id="t-receipt-input" accept="image/*" class="hidden">
+                    <div id="t-receipt-preview-wrap" class="receipt-preview-wrap hidden">
+                        <img id="t-receipt-preview" alt="রসিদের প্রিভিউ">
+                        <button type="button" id="t-receipt-clear" class="receipt-clear-btn" aria-label="রসিদ সরান">&times;</button>
+                    </div>
+                </div>
+
                 <button id="save-transaction-btn" class="primary-btn full-width">সেভ করুন</button>
             </div>
         </div>
@@ -623,6 +691,13 @@
 
             <label style="font-size: 0.85rem; color: var(--secondary-color);">ক্যাটাগরি</label>
             <select id="edit-category"></select>
+
+            <div id="edit-receipt-preview-wrap" class="edit-receipt-wrap hidden">
+                <label style="font-size: 0.8rem; color: var(--secondary-color); display: block; margin-bottom: 6px;">সংযুক্ত রসিদ:</label>
+                <a id="edit-receipt-link" target="_blank" rel="noopener noreferrer">
+                    <img id="edit-receipt-img" alt="রসিদের ছবি">
+                </a>
+            </div>
 
             <div style="margin-top: 20px; display: flex; gap: 10px;">
                 <button id="save-edit-btn" class="primary-btn" style="flex: 2;">আপডেট করুন</button>
@@ -808,10 +883,47 @@
                 <!-- Removed Demo Login Container -->
 
                 <div class="settings-section" style="margin-bottom: 20px;">
-                    <h4 style="margin-bottom: 10px; color: var(--secondary-color);">নিরাপত্তা</h4>
+                    <h4 style="margin-bottom: 10px; color: var(--secondary-color);">নিরাপত্তা ও অ্যাপ লক (PIN)</h4>
                     <div class="inline-form">
                         <input type="password" id="settings-password" placeholder="নতুন পাসওয়ার্ড">
                         <button id="update-pass-btn" class="primary-btn"><i class="fas fa-key"></i></button>
+                    </div>
+                    <div class="pin-settings-box">
+                        <div class="pin-settings-header">
+                            <span><i class="fas fa-lock" style="color: var(--primary-color); margin-right: 6px;"></i>৪-সংখ্যার পিন লক</span>
+                            <span id="pin-status-badge" class="pin-status-badge">বন্ধ আছে</span>
+                        </div>
+                        <div class="inline-form" style="margin-top: 8px; margin-bottom: 0;">
+                            <input type="password" id="settings-pin-input" inputmode="numeric" maxlength="4" placeholder="৪-সংখ্যার নতুন PIN (যেমন: 1234)">
+                            <button id="save-pin-btn" class="primary-btn" type="button"><i class="fas fa-shield-alt"></i></button>
+                            <button id="remove-pin-btn" class="btn-debt-secondary hidden" type="button" title="PIN মুছুন"><i class="fas fa-unlock"></i></button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="settings-section" style="margin-bottom: 20px;">
+                    <h4 style="margin-bottom: 10px; color: var(--secondary-color);">থিম কালার ও ভাষা</h4>
+                    <div class="theme-swatch-grid" role="radiogroup" aria-label="Accent color theme">
+                        <label class="theme-swatch" data-theme-id="indigo">
+                            <input type="radio" name="accent-theme" value="indigo" checked>
+                            <span class="swatch-dot" style="background: #4f46e5;"></span>
+                            <span>Indigo</span>
+                        </label>
+                        <label class="theme-swatch" data-theme-id="emerald">
+                            <input type="radio" name="accent-theme" value="emerald">
+                            <span class="swatch-dot" style="background: #059669;"></span>
+                            <span>Emerald</span>
+                        </label>
+                        <label class="theme-swatch" data-theme-id="ocean">
+                            <input type="radio" name="accent-theme" value="ocean">
+                            <span class="swatch-dot" style="background: #0284c7;"></span>
+                            <span>Ocean</span>
+                        </label>
+                        <label class="theme-swatch" data-theme-id="violet">
+                            <input type="radio" name="accent-theme" value="violet">
+                            <span class="swatch-dot" style="background: #7c3aed;"></span>
+                            <span>Violet</span>
+                        </label>
                     </div>
                 </div>
 
@@ -1086,6 +1198,82 @@
             <button id="btn-parse-sms" class="primary-btn full-width" type="button" style="margin-top: 10px;">
                 <i class="fas fa-magic"></i> পার্স করুন ও যোগ করুন
             </button>
+        </div>
+    </div>
+
+    <!-- Mess / Group Bill Splitter Modal (Phase 2) -->
+    <div id="mess-splitter-modal" class="modal">
+        <div class="modal-content" style="max-width: 520px; max-height: 90vh; overflow-y: auto;">
+            <div class="modal-header">
+                <div>
+                    <h3><i class="fas fa-users" style="color: var(--primary-color); margin-right: 6px;"></i>মেস ও গ্রুপ বিল ভাগ</h3>
+                    <p style="font-size: 0.78rem; color: var(--secondary-color);">মেসের মিল রেট বা যেকোনো গ্রুপ বিল সহজেই ভাগ করুন</p>
+                </div>
+                <span class="close-btn" aria-label="Close">&times;</span>
+            </div>
+
+            <div class="type-switcher" style="margin-bottom: 14px;">
+                <button type="button" class="type-btn mess-mode-btn active" data-mess-mode="bill">সমান বিল ভাগ</button>
+                <button type="button" class="type-btn mess-mode-btn" data-mess-mode="meal">মেস মিল হিসাব</button>
+            </div>
+
+            <div id="mess-bill-inputs">
+                <input type="text" id="split-bill-title" placeholder="বিলের নাম (যেমন: ডিনার / বাসা ভাড়া)">
+                <input type="number" id="split-bill-total" placeholder="মোট বিল (৳)">
+                <textarea id="split-bill-members" placeholder="সদস্যদের নাম কমা দিয়ে লিখুন (যেমন: আমি, রহিম, করিম, সাকিব)" style="height: 68px; font-size: 0.85rem;"></textarea>
+            </div>
+
+            <div id="mess-meal-inputs" class="hidden">
+                <input type="number" id="mess-total-bazar" placeholder="মোট বাজার খরচ (৳) — ফাঁকা রাখলে সবার জমার যোগফল ধরবে">
+                <div id="mess-members-rows" class="mess-members-rows"></div>
+                <button type="button" id="btn-add-mess-member" class="btn-debt-secondary" style="width: 100%; margin: 8px 0 10px; justify-content: center;">
+                    <i class="fas fa-user-plus"></i> সদস্য যোগ করুন
+                </button>
+            </div>
+
+            <button type="button" id="btn-calculate-split" class="primary-btn full-width" style="margin-top: 6px;">
+                <i class="fas fa-calculator"></i> হিসাব করুন
+            </button>
+
+            <div id="mess-result-box" class="mess-result-box hidden">
+                <div id="mess-result-summary" class="mess-result-summary"></div>
+                <ul id="mess-result-list" class="mess-result-list"></ul>
+                <div class="mess-result-actions">
+                    <button type="button" id="btn-share-mess-wa" class="whatsapp-reminder-btn" style="flex: 1; justify-content: center;">
+                        <i class="fab fa-whatsapp"></i> WhatsApp শেয়ার
+                    </button>
+                    <button type="button" id="btn-post-mess-debt" class="primary-btn" style="flex: 1;">
+                        <i class="fas fa-handshake"></i> দেনা-পাওনায় যোগ
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- App PIN Lock Overlay (Phase 2) -->
+    <div id="app-lock-overlay" class="app-lock-overlay hidden" role="dialog" aria-modal="true" aria-label="App PIN Lock">
+        <div class="app-lock-card">
+            <div class="app-lock-icon"><i class="fas fa-shield-halved"></i></div>
+            <h3>AmarHishab লক করা আছে</h3>
+            <p>চালিয়ে যেতে আপনার ৪-সংখ্যার PIN দিন</p>
+            <div id="pin-dots" class="pin-dots">
+                <span></span><span></span><span></span><span></span>
+            </div>
+            <p id="pin-error-msg" class="pin-error-msg hidden">ভুল PIN! আবার চেষ্টা করুন।</p>
+            <div class="pin-keypad">
+                <button type="button" class="pin-key" data-digit="1">1</button>
+                <button type="button" class="pin-key" data-digit="2">2</button>
+                <button type="button" class="pin-key" data-digit="3">3</button>
+                <button type="button" class="pin-key" data-digit="4">4</button>
+                <button type="button" class="pin-key" data-digit="5">5</button>
+                <button type="button" class="pin-key" data-digit="6">6</button>
+                <button type="button" class="pin-key" data-digit="7">7</button>
+                <button type="button" class="pin-key" data-digit="8">8</button>
+                <button type="button" class="pin-key" data-digit="9">9</button>
+                <button type="button" class="pin-key pin-key-aux" id="pin-clear-btn">C</button>
+                <button type="button" class="pin-key" data-digit="0">0</button>
+                <button type="button" class="pin-key pin-key-aux" id="pin-back-btn" aria-label="Backspace"><i class="fas fa-delete-left"></i></button>
+            </div>
         </div>
     </div>
 

@@ -3098,3 +3098,456 @@ body.dark-mode .wallet-sync-toggle:has(> :checked) {
         flex: initial;
     }
 }
+
+
+/* ==========================================
+   PHASE 2 & 3: ACCENT THEMES, LANGUAGE TOGGLE,
+   VOICE/RECEIPT, MESS SPLITTER & PIN LOCK
+   ========================================== */
+
+/* Accessible Focus Rings & Brand-Consistent Native Form Controls */
+:root {
+    color-scheme: light;
+}
+
+body {
+    accent-color: var(--primary-color);
+}
+
+body.dark-mode {
+    color-scheme: dark;
+}
+
+:focus-visible {
+    outline: 2px solid var(--primary-color);
+    outline-offset: 2px;
+}
+
+/* Curated Fintech Accent Themes */
+html[data-accent="emerald"] {
+    --primary-color: #059669;
+    --primary-hover: #047857;
+    --primary-light: #10b981;
+    --primary-dark: #065f46;
+    --primary-gradient: linear-gradient(135deg, #059669 0%, #064e3b 100%);
+    --shadow-glow: 0 10px 25px -5px rgba(5, 150, 105, 0.28);
+}
+
+html[data-accent="ocean"] {
+    --primary-color: #0284c7;
+    --primary-hover: #0369a1;
+    --primary-light: #38bdf8;
+    --primary-dark: #075985;
+    --primary-gradient: linear-gradient(135deg, #0284c7 0%, #0c4a6e 100%);
+    --shadow-glow: 0 10px 25px -5px rgba(2, 132, 199, 0.28);
+}
+
+html[data-accent="violet"] {
+    --primary-color: #7c3aed;
+    --primary-hover: #6d28d9;
+    --primary-light: #a78bfa;
+    --primary-dark: #5b21b6;
+    --primary-gradient: linear-gradient(135deg, #7c3aed 0%, #4c1d95 100%);
+    --shadow-glow: 0 10px 25px -5px rgba(124, 58, 237, 0.28);
+}
+
+/* Header Language Pill */
+.header-lang-btn {
+    background: rgba(79, 70, 229, 0.1);
+    color: var(--primary-color);
+    border: 1px solid rgba(79, 70, 229, 0.2);
+    border-radius: var(--radius-full);
+    padding: 4px 10px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    cursor: pointer;
+    letter-spacing: 0.03em;
+    transition: background 0.2s ease, transform 0.15s ease;
+}
+
+.header-lang-btn:hover {
+    background: rgba(79, 70, 229, 0.18);
+    transform: translateY(-1px);
+}
+
+body.dark-mode .header-lang-btn {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--dark-text);
+    border-color: rgba(255, 255, 255, 0.14);
+}
+
+.color-mess {
+    color: #0ea5e9;
+}
+
+/* Voice Quick-Add Input */
+.input-with-voice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.input-with-voice input {
+    flex: 1;
+    margin-bottom: 0 !important;
+}
+
+.voice-mic-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    border: 1px solid var(--border-color);
+    background: var(--light-bg);
+    color: var(--primary-color);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1rem;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.2s ease, color 0.2s ease, transform 0.15s ease;
+}
+
+.voice-mic-btn.listening {
+    background: var(--danger-color);
+    color: #ffffff;
+    border-color: var(--danger-color);
+    animation: pulseMic 1.2s infinite;
+}
+
+@keyframes pulseMic {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.45); }
+    50% { box-shadow: 0 0 0 8px rgba(244, 63, 94, 0); }
+}
+
+body.dark-mode .voice-mic-btn {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: var(--border-color-dark);
+}
+
+/* Receipt Attachment */
+.receipt-upload-box {
+    margin: 8px 0 12px;
+}
+
+.receipt-upload-label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 9px 12px;
+    border: 1.5px dashed var(--border-color);
+    border-radius: 12px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--secondary-color);
+    cursor: pointer;
+    transition: border-color 0.2s ease, color 0.2s ease;
+}
+
+.receipt-upload-label:hover {
+    border-color: var(--primary-color);
+    color: var(--primary-color);
+}
+
+.receipt-preview-wrap {
+    position: relative;
+    margin-top: 8px;
+    display: inline-block;
+}
+
+.receipt-preview-wrap img,
+.edit-receipt-wrap img {
+    max-width: 100%;
+    max-height: 140px;
+    border-radius: 10px;
+    border: 1px solid var(--border-color);
+    object-fit: cover;
+    display: block;
+}
+
+.receipt-clear-btn {
+    position: absolute;
+    top: -8px;
+    right: -8px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: none;
+    background: var(--danger-color);
+    color: #fff;
+    font-size: 0.9rem;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.edit-receipt-wrap {
+    margin-top: 12px;
+}
+
+/* Theme Swatch Picker (Choice Cards) */
+.theme-swatch-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+}
+
+.theme-swatch {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    border-radius: 12px;
+    border: 2px solid var(--border-color);
+    background: var(--light-bg);
+    cursor: pointer;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-color);
+    transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.theme-swatch input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.theme-swatch:has(> :checked) {
+    border-color: var(--primary-color);
+    background: rgba(79, 70, 229, 0.08);
+}
+
+.swatch-dot {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+body.dark-mode .theme-swatch {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: var(--border-color-dark);
+}
+
+/* PIN Settings & Lock Overlay */
+.pin-settings-box {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--light-bg);
+    border: 1px solid var(--border-color);
+}
+
+body.dark-mode .pin-settings-box {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: var(--border-color-dark);
+}
+
+.pin-settings-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.82rem;
+    font-weight: 600;
+}
+
+.pin-status-badge {
+    font-size: 0.72rem;
+    padding: 2px 8px;
+    border-radius: var(--radius-full);
+    background: rgba(100, 116, 139, 0.15);
+    color: var(--secondary-color);
+}
+
+.pin-status-badge.active {
+    background: rgba(16, 185, 129, 0.15);
+    color: var(--success-color);
+}
+
+.app-lock-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    background: rgba(9, 13, 22, 0.88);
+    backdrop-filter: blur(14px);
+    display: grid;
+    place-items: center;
+    padding: 20px;
+}
+
+.app-lock-overlay.hidden {
+    display: none;
+}
+
+.app-lock-card {
+    width: 100%;
+    max-width: 340px;
+    background: var(--card-bg);
+    color: var(--text-color);
+    border-radius: 24px;
+    padding: 28px 22px;
+    text-align: center;
+    box-shadow: 0 24px 50px rgba(0, 0, 0, 0.35);
+}
+
+.app-lock-icon {
+    width: 54px;
+    height: 54px;
+    margin: 0 auto 12px;
+    border-radius: 16px;
+    background: var(--primary-gradient);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-size: 1.4rem;
+}
+
+.app-lock-card h3 {
+    font-size: 1.1rem;
+    margin-bottom: 4px;
+}
+
+.app-lock-card p {
+    font-size: 0.82rem;
+    color: var(--secondary-color);
+}
+
+.pin-dots {
+    display: flex;
+    justify-content: center;
+    gap: 14px;
+    margin: 18px 0 12px;
+}
+
+.pin-dots span {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid var(--border-color);
+    transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.pin-dots span.filled {
+    background: var(--primary-color);
+    border-color: var(--primary-color);
+    transform: scale(1.1);
+}
+
+.pin-error-msg {
+    color: var(--danger-color) !important;
+    font-weight: 600;
+    margin-bottom: 10px;
+}
+
+.pin-keypad {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.pin-key {
+    height: 52px;
+    border-radius: 14px;
+    border: 1px solid var(--border-color);
+    background: var(--light-bg);
+    color: var(--text-color);
+    font-size: 1.18rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.pin-key:active {
+    transform: scale(0.95);
+    background: rgba(79, 70, 229, 0.14);
+}
+
+.pin-key-aux {
+    font-size: 0.95rem;
+    color: var(--secondary-color);
+}
+
+body.dark-mode .pin-key {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: var(--border-color-dark);
+}
+
+/* Mess / Bill Splitter */
+.mess-members-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.mess-member-row {
+    display: grid;
+    grid-template-columns: 1.2fr 0.75fr 0.9fr 32px;
+    gap: 6px;
+    align-items: center;
+}
+
+.mess-member-row input {
+    margin: 0 !important;
+    padding: 8px 9px !important;
+    font-size: 0.82rem !important;
+}
+
+.mess-remove-row-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    border: none;
+    background: var(--danger-bg);
+    color: var(--danger-color);
+    cursor: pointer;
+}
+
+.mess-result-box {
+    margin-top: 14px;
+    padding: 12px;
+    border-radius: 14px;
+    background: var(--light-bg);
+    border: 1px solid var(--border-color);
+}
+
+body.dark-mode .mess-result-box {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: var(--border-color-dark);
+}
+
+.mess-result-summary {
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: var(--primary-color);
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px dashed var(--border-color);
+}
+
+.mess-result-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 12px;
+}
+
+.mess-result-list li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.82rem;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: var(--card-bg);
+}
+
+.mess-result-actions {
+    display: flex;
+    gap: 8px;
+}
