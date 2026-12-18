@@ -1,5 +1,5 @@
 // --- CONSTANTS ---
-const APP_VERSION = '3.9';
+const APP_VERSION = '3.10';
 const GITHUB_REPO = 'lurek/AmarHishab';
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -4354,9 +4354,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const { sourceCollection, originalId } = trashData;
             const data = JSON.parse(JSON.stringify(trashData.data || {}));
+            delete data.id;
             const userRef = db.collection('users').doc(currentUser.uid);
 
             if (sourceCollection === 'expenses') {
+                if (data.amount !== undefined) data.amount = parseFloat(data.amount) || 0;
                 const targetRef = originalId ? userRef.collection('expenses').doc(originalId) : userRef.collection('expenses').doc();
                 await targetRef.set(data);
                 if (data.type === 'income' || data.type === 'expense') {
@@ -4366,10 +4368,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 loadDashboard();
                 loadFirstPageTransactions();
             } else if (sourceCollection === 'recurring_templates') {
+                if (data.amount !== undefined) data.amount = parseFloat(data.amount) || 0;
                 const targetRef = originalId ? userRef.collection('recurring_templates').doc(originalId) : userRef.collection('recurring_templates').doc();
                 await targetRef.set(data);
                 loadRecurringTemplates();
             } else if (sourceCollection === 'savings') {
+                if (data.target !== undefined) data.target = parseFloat(data.target) || 0;
                 const targetRef = originalId ? userRef.collection('savings').doc(originalId) : userRef.collection('savings').doc();
                 await targetRef.set(data);
                 loadSavingsGoals();
@@ -4378,12 +4382,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 const targetRef = originalId ? userRef.collection('ledgers').doc(originalId) : userRef.collection('ledgers').doc();
                 const historyData = data._subcollectionHistory || [];
                 delete data._subcollectionHistory;
+                if (data.netBalance !== undefined) data.netBalance = parseFloat(data.netBalance) || 0;
 
                 await targetRef.set(data);
 
                 for (const h of historyData) {
                     if (h.id && h.data) {
-                        await targetRef.collection('history').doc(h.id).set(h.data);
+                        const hClean = { ...h.data };
+                        if (hClean.amount !== undefined) hClean.amount = parseFloat(hClean.amount) || 0;
+                        await targetRef.collection('history').doc(h.id).set(hClean);
                     }
                 }
                 loadDebts();
@@ -4394,6 +4401,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const updatedLocal = getLocalTrashList().filter(item => item.id !== trashDocId && item.originalId !== originalId);
             saveLocalTrashList(updatedLocal);
             try { await trashRef.delete(); } catch (_) {}
+            if (originalId && trashDocId !== `${sourceCollection}_${originalId}`) {
+                try { await userRef.collection('trash').doc(`${sourceCollection}_${originalId}`).delete(); } catch (_) {}
+            }
 
             showToast("সফলভাবে রিস্টোর করা হয়েছে!", "success");
             loadTrash();
